@@ -1,7 +1,7 @@
 name: Build Snap Delay (macOS VST3)
 
 on:
-  workflow_dispatch:      # lets you start it with a button
+  workflow_dispatch:
   push:
     branches: [ main, master ]
 
