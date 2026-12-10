@@ -6,7 +6,7 @@
 namespace sdskin
 {
 // The whole interface is laid out on this fixed canvas and scaled to the window.
-constexpr int kBaseW = 1330, kBaseH = 610;
+constexpr int kBaseW = 1660, kBaseH = 610;
 }
 
 // Same look as AUTO AIUTO and Phase Width 4: hammertone panel, bakelite knobs, lamp-lit plates, engraved lettering.
@@ -50,10 +50,14 @@ private:
     std::atomic<float>* hiRaw = nullptr;
     std::atomic<float>* rateRaw = nullptr;
     std::atomic<float>* randomRaw = nullptr;
+    std::atomic<float>* panDryRaw = nullptr;
+    std::atomic<float>* panDelayRaw = nullptr;
 
-    juce::Slider lo, hi, depth, rate, snap;
-    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetDepth { "RESET" }, resetRate { "RESET" }, resetSnap { "RESET" };
-    std::unique_ptr<SliderAtt> aLo, aHi, aDepth, aRate, aSnap;
+    juce::Slider lo, hi, depth, rate, snap, panDry, panDelay;
+    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetDepth { "RESET" }, resetRate { "RESET" }, resetSnap { "RESET" },
+                     resetPanDry { "RESET" }, resetPanDelay { "RESET" };
+    std::unique_ptr<SliderAtt> aLo, aHi, aDepth, aRate, aSnap, aPanDry, aPanDelay;
+    sdui::PanField panField;
     juce::TextButton modeAlt { "ALTERNATE" }, modeRnd { "RANDOM" };
     sdui::DelayBar delayBar;
     sdui::SnapScope scope;

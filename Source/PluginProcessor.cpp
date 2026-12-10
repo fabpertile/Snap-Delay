@@ -34,6 +34,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnapDelayProcessor::createLa
     // Snap time: length of the crossfade at each snap (0 = hard cut)
     layout.add (std::make_unique<FP> (PID { "snap", 1 }, "Snap Time", juce::NormalisableRange<float> (0.f, sd::kMaxSnapMs, 0.1f), 5.f, msAttr()));
 
+    // Pan of the clean signal and of the delayed signal: -100 % = hard left, 0 = centre, +100 % = hard right.
+    // Only acts when the plugin has a stereo output.
+    auto panAttr = [] { return Attr().withStringFromValueFunction ([] (float v, int)
+                                     {
+                                         if (std::abs (v) < 0.005f) return String ("C");
+                                         return String (v < 0.f ? "L " : "R ") + String (juce::roundToInt (std::abs (v) * 100.f)) + " %";
+                                     })
+                                     .withValueFromStringFunction ([] (const String& t)
+                                     {
+                                         const auto s = t.trim().toUpperCase();
+                                         if (s.startsWithChar ('C')) return 0.f;
+                                         const float v = s.retainCharacters ("0123456789.").getFloatValue() / 100.f;
+                                         if (s.startsWithChar ('L')) return -v;
+                                         if (s.startsWithChar ('R')) return v;
+                                         return s.getFloatValue() / 100.f;
+                                     }); };
+    layout.add (std::make_unique<FP> (PID { "pandry", 1 }, "Dry Pan", juce::NormalisableRange<float> (-1.f, 1.f, 0.01f), 0.f, panAttr()));
+    layout.add (std::make_unique<FP> (PID { "pandelay", 1 }, "Delay Pan", juce::NormalisableRange<float> (-1.f, 1.f, 0.01f), 0.f, panAttr()));
+
     layout.add (std::make_unique<BP> (PID { "random", 1 }, "Random", false));
     layout.add (std::make_unique<BP> (PID { "bypass", 1 }, "Bypass", false));
     return layout;
@@ -49,15 +68,17 @@ SnapDelayProcessor::SnapDelayProcessor()
     depth  = apvts.getRawParameterValue ("depth");
     rate   = apvts.getRawParameterValue ("rate");
     snap   = apvts.getRawParameterValue ("snap");
+    panDry   = apvts.getRawParameterValue ("pandry");
+    panDelay = apvts.getRawParameterValue ("pandelay");
     random = apvts.getRawParameterValue ("random");
     bypass = apvts.getRawParameterValue ("bypass");
 }
 
 bool SnapDelayProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    // mono -> mono or stereo -> stereo
-    const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
-    return in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+    // mono or stereo in, mono or stereo out, in any combination
+    auto ok = [] (const juce::AudioChannelSet& s) { return s == juce::AudioChannelSet::mono() || s == juce::AudioChannelSet::stereo(); };
+    return ok (layouts.getMainInputChannelSet()) && ok (layouts.getMainOutputChannelSet());
 }
 
 void SnapDelayProcessor::prepareToPlay (double sampleRate, int)
@@ -73,6 +94,8 @@ sd::Params SnapDelayProcessor::readParams() const
     p.depth  = depth->load();
     p.rateHz = rate->load();
     p.snapMs = snap->load();
+    p.panDry   = panDry->load();
+    p.panDelay = panDelay->load();
     p.random = random->load() > 0.5f;
     p.bypass = bypass->load() > 0.5f;
     return p;
@@ -81,9 +104,9 @@ sd::Params SnapDelayProcessor::readParams() const
 void SnapDelayProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const int channels = std::min (buffer.getNumChannels(), sd::kMaxChannels);
-    if (channels < 1) return;
-    engine.process (buffer.getArrayOfWritePointers(), channels, buffer.getNumSamples(), readParams());
+    const int inCh = getTotalNumInputChannels(), outCh = getTotalNumOutputChannels();
+    if (inCh < 1 || outCh < 1 || buffer.getNumChannels() < std::max (inCh, outCh)) return;
+    engine.processRouted (buffer.getArrayOfWritePointers(), inCh, outCh, buffer.getNumSamples(), readParams());
 }
 
 juce::AudioProcessorEditor* SnapDelayProcessor::createEditor() { return new SnapDelayEditor (*this); }

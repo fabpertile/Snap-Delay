@@ -76,7 +76,18 @@ struct Params
     float snapMs  = 5.f;     // 0 .. 50 ms, length of the crossfade at each snap (0 = hard cut)
     bool  random  = false;   // false = alternate LO / HI, true = random time between LO and HI
     bool  bypass  = false;
+    float panDry   = 0.f;    // -1 = hard left .. 0 = centre .. +1 = hard right; the clean signal
+    float panDelay = 0.f;    // same, for the delayed signal. Pan only acts when there are two output channels.
 };
+
+// Balance-style pan: 0 dB at the centre, moving to one side fades the other side out (quarter-cosine, so it
+// is smooth). Works the same for a mono source copied to both sides and for a real stereo source.
+inline void balanceGains (float pan, float& gl, float& gr)
+{
+    constexpr float k = 1.57079632679f;
+    gl = pan > 0.f ? std::cos (pan * k) : 1.f;
+    gr = pan < 0.f ? std::cos (-pan * k) : 1.f;
+}
 
 // ------------------------------------------------------------------------------------------------
 class Engine
@@ -84,6 +95,7 @@ class Engine
 public:
     // readings for the user interface (written by the audio thread, read by the UI thread)
     std::atomic<float> peakIn[2], peakOut[2];
+    std::atomic<int> outChannels { 2 };            // 1 = mono output (pan has no effect), 2 = stereo output
     std::atomic<float> delayNowMs { 50.f };        // delay time right now
     std::atomic<double> nowSec { 0.0 };            // audio time since prepare()
     std::atomic<long long> evCount { 0 };          // snaps so far
@@ -105,6 +117,8 @@ public:
         sLo.setTime (0.030f, fs);
         sHi.setTime (0.030f, fs);
         sDepth.setTime (0.015f, fs);
+        sPanDry.setTime (0.015f, fs);
+        sPanWet.setTime (0.015f, fs);
         phase = 0.0;
         lastHalf = 0;
         samplesDone = 0;
@@ -124,6 +138,8 @@ public:
         const float loT = clampf (p.loMs, 0.f, kMaxDelayMs);
         const float hiT = clampf (p.hiMs, 0.f, kMaxDelayMs);
         const float gT  = p.bypass ? 0.f : clampf (p.depth, 0.f, 1.f);
+        const float pdT = p.bypass ? 0.f : clampf (p.panDry,   -1.f, 1.f);     // bypass is neutral: centre, no delay
+        const float pwT = p.bypass ? 0.f : clampf (p.panDelay, -1.f, 1.f);
         const float rate = clampf (p.rateHz, 0.01f, 50.f);
         const double inc = (double) rate / fs;               // LFO cycles per sample
         // the crossfade is kept shorter than half a snap period so one snap has finished before the next starts
@@ -133,20 +149,24 @@ public:
 
         if (firstBlock)
         {
-            sLo.snap (loT); sHi.snap (hiT); sDepth.snap (gT);
+            sLo.snap (loT); sHi.snap (hiT); sDepth.snap (gT); sPanDry.snap (pdT); sPanWet.snap (pwT);
             r = rand01();
             curD = prevD = pick (loT, hiT, 0, p.random);
             fade = 1.f;
             firstBlock = false;
         }
 
-        float pkIn[2] = { 0.f, 0.f }, pkOut[2] = { 0.f, 0.f };
+        float pkOut[2] = { 0.f, 0.f };
 
         for (int i = 0; i < n; ++i)
         {
             const float lo = sLo.process (loT);
             const float hi = sHi.process (hiT);
             const float g  = sDepth.process (gT);
+
+            float dg[2] = { 1.f, 1.f }, wg[2] = { 1.f, 1.f };      // per-channel gains of the clean and the delayed signal
+            const float pd = sPanDry.process (pdT), pw = sPanWet.process (pwT);
+            if (numCh == 2) { balanceGains (pd, dg[0], dg[1]); balanceGains (pw, wg[0], wg[1]); }
 
             phase += inc;
             if (phase >= 1.0) phase -= 1.0;
@@ -177,9 +197,8 @@ public:
                 line[c].write (x);
                 float y = gc * line[c].read (dC);
                 if (gp > 0.f) y += gp * line[c].read (dP);
-                const float o = x + g * y;                    // clean signal + delayed signal
+                const float o = dg[c] * x + g * wg[c] * y;    // clean signal + delayed signal, each panned
                 ch[c][i] = o;
-                pkIn[c]  = std::max (pkIn[c],  std::abs (x));
                 pkOut[c] = std::max (pkOut[c], std::abs (o));
                 line[c].advance();
             }
@@ -189,13 +208,53 @@ public:
         nowSec.store ((double) samplesDone / fs);
         delayNowMs.store (curD);
         for (int c = 0; c < 2; ++c)
+            peakOut[c].store (std::max (peakOut[c].load(), pkOut[c]));     // the UI reads and resets these
+    }
+
+    // The entry point for the plugin: any mix of mono / stereo input and mono / stereo output.
+    //   mono   -> mono    straight through
+    //   stereo -> stereo  straight through, both channels share one delay time
+    //   mono   -> stereo  the mono signal is copied to both sides (dual mono)
+    //   stereo -> mono    L and R are averaged first, (L + R) / 2, so a mono-compatible source keeps its level
+    // ch must hold max (inCh, outCh) channel pointers. The input meters see the real input, before any summing.
+    void processRouted (float* const* ch, int inCh, int outCh, int n, const Params& p)
+    {
+        if (n <= 0) return;
+        inCh  = std::max (1, std::min (inCh,  kMaxChannels));
+        outCh = std::max (1, std::min (outCh, kMaxChannels));
+
+        measureInput (ch, inCh, n);
+        outChannels.store (outCh);
+
+        if (inCh == 2 && outCh == 1)
         {
-            peakIn[c].store  (std::max (peakIn[c].load(),  pkIn[c]));      // the UI reads and resets these
-            peakOut[c].store (std::max (peakOut[c].load(), pkOut[c]));
+            for (int i = 0; i < n; ++i) ch[0][i] = 0.5f * (ch[0][i] + ch[1][i]);
+            std::fill (ch[1], ch[1] + n, 0.f);                       // not an output, but leave it clean
         }
+        else if (inCh == 1 && outCh == 2)
+        {
+            std::copy (ch[0], ch[0] + n, ch[1]);
+        }
+
+        process (ch, outCh, n, p);
+
+        if (outCh == 1)      // one output channel: show it on both meter bars
+            peakOut[1].store (std::max (peakOut[1].load(), peakOut[0].load()));
     }
 
 private:
+    // peak of what the host sent us; a mono input is shown on both meter bars
+    void measureInput (float* const* ch, int inCh, int n)
+    {
+        float pk[2] = { 0.f, 0.f };
+        for (int c = 0; c < inCh; ++c)
+            for (int i = 0; i < n; ++i)
+                pk[c] = std::max (pk[c], std::abs (ch[c][i]));
+        if (inCh == 1) pk[1] = pk[0];
+        for (int c = 0; c < 2; ++c)
+            peakIn[c].store (std::max (peakIn[c].load(), pk[c]));
+    }
+
     // the delay time the current snap state asks for
     float pick (float lo, float hi, int half, bool random) const
     {
@@ -226,7 +285,7 @@ private:
     float r = 0.5f;
     float curD = 50.f, prevD = 50.f, fade = 1.f;
     DelayLine line[kMaxChannels];
-    Smooth sLo, sHi, sDepth;
+    Smooth sLo, sHi, sDepth, sPanDry, sPanWet;
     bool firstBlock = true;
 };
 } // namespace sd

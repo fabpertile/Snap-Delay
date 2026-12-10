@@ -210,6 +210,75 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------
+inline juce::String panText (float v)
+{
+    if (std::abs (v) < 0.005f) return "C";
+    return juce::String (v < 0.f ? "L " : "R ") + juce::String (juce::roundToInt (std::abs (v) * 100.f)) + " %";
+}
+
+// Where the clean signal and the delayed signal sit between the speakers: one track each, a lamp on each.
+// With a mono output there is nothing to pan, so the lamps go dark and say so.
+class PanField : public juce::Component
+{
+public:
+    void setValues (float dry, float delay, bool stereoOut)
+    {
+        if (std::abs (dry - panDry) < 0.001f && std::abs (delay - panDelay) < 0.001f && stereoOut == stereo) return;
+        panDry = dry; panDelay = delay; stereo = stereoOut;
+        repaint();
+    }
+
+    void paint (Graphics& g) override
+    {
+        const auto win = getLocalBounds().toFloat().reduced (1.5f);
+        vintage::drawWindow (g, win);
+        const float x0 = win.getX() + 22.f, x1 = win.getRight() - 22.f, w = x1 - x0;
+
+        auto row = [&] (const juce::String& name, float pan, float yLabel, float yTrack, Colour lit)
+        {
+            const Colour c = stereo ? lit : greyLed();
+            g.setFont (boldFont (9.5f));
+            g.setColour (cream());
+            g.drawText (name, juce::Rectangle<float> (x0, yLabel, 100.f, 13.f), juce::Justification::centredLeft, false);
+            g.setColour (c);
+            g.drawText (panText (pan), juce::Rectangle<float> (x1 - 100.f, yLabel, 100.f, 13.f), juce::Justification::centredRight, false);
+
+            g.setColour (cream().withAlpha (0.25f));
+            g.drawLine (x0, yTrack, x1, yTrack, 2.f);
+            for (float t : { 0.f, 0.5f, 1.f })
+                g.drawLine (x0 + w * t, yTrack - 5.f, x0 + w * t, yTrack + 5.f, 1.f);
+
+            const float cx = x0 + w * (sd::clampf (pan, -1.f, 1.f) + 1.f) * 0.5f;
+            g.setColour (c.withAlpha (0.30f)); g.fillEllipse (cx - 9.f, yTrack - 9.f, 18.f, 18.f);
+            g.setColour (c);                   g.fillEllipse (cx - 6.f, yTrack - 6.f, 12.f, 12.f);
+            g.setColour (juce::Colours::white.withAlpha (0.55f)); g.fillEllipse (cx - 3.2f, yTrack - 4.2f, 4.2f, 3.f);
+            g.setColour (juce::Colours::black.withAlpha (0.7f));  g.drawEllipse (cx - 6.f, yTrack - 6.f, 12.f, 12.f, 1.f);
+        };
+        row ("DRY", panDry, win.getY() + 4.f, win.getY() + 28.f, Colour (0xfff4f0e0));
+        row ("DELAY", panDelay, win.getY() + 42.f, win.getY() + 66.f, amberLed());
+
+        g.setFont (boldFont (9.f));
+        g.setColour (mutedCream());
+        g.drawText ("L", juce::Rectangle<float> (x0 - 8.f, win.getBottom() - 15.f, 16.f, 12.f), juce::Justification::centred, false);
+        g.drawText ("C", juce::Rectangle<float> (x0 + w * 0.5f - 8.f, win.getBottom() - 15.f, 16.f, 12.f), juce::Justification::centred, false);
+        g.drawText ("R", juce::Rectangle<float> (x1 - 8.f, win.getBottom() - 15.f, 16.f, 12.f), juce::Justification::centred, false);
+
+        if (! stereo)
+        {
+            g.setColour (Colour (0xff060402).withAlpha (0.55f));
+            g.fillRect (win.reduced (1.f));
+            g.setColour (cream());
+            g.setFont (boldFont (10.5f));
+            g.drawText ("MONO OUTPUT: PAN OFF", win.toNearestInt(), juce::Justification::centred, false);
+        }
+    }
+
+private:
+    float panDry = 0.f, panDelay = 0.f;
+    bool stereo = true;
+};
+
+// ---------------------------------------------------------------------------------------------
 // Vertical peak meter as an LED ladder, -60 .. 0 dB (the segments above -12 dB are red)
 class LevelMeter : public juce::Component
 {

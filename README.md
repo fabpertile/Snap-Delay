@@ -12,13 +12,24 @@ time **snaps** between two values you set, driven by an LFO.
   * **Snap Time** knob: 0 - 50 ms. Each snap is a crossfade between the old and the new delay time of this length, so it jumps with
     no click and no pitch bend. 0 ms is a hard cut (you will hear a click on most material); the default is 5 ms.
 * **Depth** knob: how much of the delayed signal is added to the clean signal, 0 - 100 %.
+* **Dry pan** and **Delay pan** knobs (L - C - R): place the clean signal and the delayed signal independently, e.g. clean on the left and
+  the snapping echoes on the right. A small stereo-field display shows both. Details:
+  * Needs a stereo output. With a mono output the pan knobs do nothing and the display says so.
+  * The pan is balance-style: 0 dB at the centre, moving to one side fades the other side out (quarter-cosine). With a mono source
+    (copied to both sides) that is a normal pan; with a real stereo source it is a balance control (hard right removes the left channel).
+  * Both knobs are neutral when Bypass is on.
 * **Bypass**, input / output peak meters and **MASTER RESET ALL**. Each knob also has a RESET button; double-click a knob to reset it too.
 
 Two displays show what is happening: a bar with the delay time right now (white markers = LO and HI), and a plot of the last three
 seconds of delay time, drawn from the snaps the engine really made, so in RANDOM mode you see exactly the values you hear.
 
 ## Notes
-* Mono in / mono out, or stereo in / stereo out. Both channels use the same delay time (no stereo offset, no feedback).
+* Any mix of mono or stereo in and mono or stereo out:
+  * mono -> mono, stereo -> stereo: straight through.
+  * mono -> stereo: the mono signal is copied to both sides (dual mono).
+  * stereo -> mono: left and right are averaged, (L + R) / 2, before the delay, so a mono-compatible source keeps its level.
+  * The input meters always show what the host sent (a mono input on both bars); a mono output shows on both output bars.
+  * Both channels use the same delay time (no stereo offset, no feedback).
 * The LFO is free-running (not tempo-synced). It starts on LO and first snaps to HI after half a cycle.
 * While a snap is in progress the old and new times are mixed with gains that always add up to 1, so if LO = HI the level does not
   change at all. If the two times differ a lot and the material is uncorrelated there is a tiny level dip of a few ms mid-snap.

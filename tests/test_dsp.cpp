@@ -238,6 +238,208 @@ int main()
         CHECK (err == 0.0, "block size 64 vs 1000 give identical audio (max difference %g)", err);
     }
 
+    // 15. routing: every mix of mono / stereo in and out
+    {
+        std::mt19937 rng (6); std::normal_distribution<float> nd (0.f, 0.2f);
+        std::vector<float> a (N), b (N);
+        for (int i = 0; i < N; ++i) { a[i] = nd (rng); b[i] = nd (rng); }
+        sd::Params p; p.loMs = 23.f; p.hiMs = 140.f; p.rateHz = 3.f; p.random = true; p.depth = 0.7f;
+
+        auto routed = [&] (int inCh, int outCh, std::vector<float>& x, std::vector<float>& y)
+        {
+            sd::Engine e; e.prepare (fs);
+            for (size_t i = 0; i < x.size(); i += 300)
+            {
+                const int n = (int) std::min<size_t> (300, x.size() - i);
+                float* ch[2] = { x.data() + i, y.data() + i };
+                e.processRouted (ch, inCh, outCh, n, p);
+            }
+        };
+        auto reference = [&] (std::vector<float> in)      // one channel through the plain engine
+        {
+            sd::Engine e; e.prepare (fs);
+            for (size_t i = 0; i < in.size(); i += 300)
+            {
+                float* ch[1] = { in.data() + i };
+                e.process (ch, 1, (int) std::min<size_t> (300, in.size() - i), p);
+            }
+            return in;
+        };
+        auto maxDiff = [&] (const std::vector<float>& u, const std::vector<float>& v)
+        {
+            double m = 0; for (size_t i = 0; i < u.size(); ++i) m = std::max (m, (double) std::abs (u[i] - v[i])); return m;
+        };
+
+        // mono -> mono
+        { auto x = a; auto y = b; routed (1, 1, x, y); CHECK (maxDiff (x, reference (a)) == 0.0, "mono -> mono = plain engine"); }
+
+        // mono -> stereo: both outputs carry the same processed signal
+        {
+            auto x = a; std::vector<float> y (N, 9.f);          // 9.f = junk the host left in the unused channel
+            routed (1, 2, x, y);
+            const auto ref = reference (a);
+            CHECK (maxDiff (x, ref) == 0.0 && maxDiff (y, ref) == 0.0, "mono -> stereo: left and right both equal the mono result");
+        }
+
+        // stereo -> mono: the engine sees (L + R) / 2
+        {
+            auto x = a; auto y = b; routed (2, 1, x, y);
+            std::vector<float> mid (N); for (int i = 0; i < N; ++i) mid[i] = 0.5f * (a[i] + b[i]);
+            CHECK (maxDiff (x, reference (mid)) == 0.0, "stereo -> mono = engine fed with (L+R)/2");
+        }
+
+        // stereo -> mono keeps a mono-compatible source (L = R) at unity level
+        {
+            sd::Params q = p; q.depth = 0.f;
+            sd::Engine e; e.prepare (fs);
+            auto x = a, y = a; float* ch[2] = { x.data(), y.data() };
+            e.processRouted (ch, 2, 1, N, q);
+            CHECK (maxDiff (x, a) < 1e-7, "stereo -> mono with L = R, no delay: level unchanged");
+        }
+
+        // stereo -> stereo: each channel through the engine, same as before
+        {
+            auto x = a; auto y = b; routed (2, 2, x, y);
+            sd::Engine e; e.prepare (fs); auto x2 = a, y2 = b;
+            for (size_t i = 0; i < x2.size(); i += 300)
+            {
+                const int n = (int) std::min<size_t> (300, x2.size() - i);
+                float* ch[2] = { x2.data() + i, y2.data() + i };
+                e.process (ch, 2, n, p);
+            }
+            CHECK (maxDiff (x, x2) == 0.0 && maxDiff (y, y2) == 0.0, "stereo -> stereo = plain engine, both channels");
+        }
+
+        // meters: input is measured before any summing, a mono output shows on both bars, a mono input on both bars
+        {
+            sd::Params q; q.depth = 0.f;
+            sd::Engine e; e.prepare (fs);
+            std::vector<float> L (480, 0.f), R (480, 0.f); L[10] = 0.5f; R[20] = -0.25f;
+            float* ch[2] = { L.data(), R.data() };
+            e.processRouted (ch, 2, 1, 480, q);
+            CHECK (std::abs (e.peakIn[0].load() - 0.5f) < 1e-6f && std::abs (e.peakIn[1].load() - 0.25f) < 1e-6f,
+                   "stereo in: input meters show L %.3f and R %.3f (want 0.5, 0.25)", e.peakIn[0].load(), e.peakIn[1].load());
+            CHECK (e.peakOut[0].load() == e.peakOut[1].load() && e.peakOut[0].load() > 0.1f,
+                   "mono out: both output bars show the same level (%.3f)", e.peakOut[0].load());
+
+            sd::Engine e2; e2.prepare (fs);
+            std::vector<float> M (480, 0.f), J (480, 0.f); M[5] = 0.4f;
+            float* ch2[2] = { M.data(), J.data() };
+            e2.processRouted (ch2, 1, 2, 480, q);
+            CHECK (std::abs (e2.peakIn[0].load() - 0.4f) < 1e-6f && e2.peakIn[0].load() == e2.peakIn[1].load(),
+                   "mono in: both input bars show %.3f", e2.peakIn[0].load());
+        }
+    }
+
+    // 16. pan knobs: the clean signal and the delayed signal are placed independently
+    {
+        auto runPan = [&] (int inCh, int outCh, const sd::Params& p, std::vector<float>& L, std::vector<float>& R)
+        {
+            sd::Engine e; e.prepare (fs);
+            for (size_t i = 0; i < L.size(); i += 256)
+            {
+                const int n = (int) std::min<size_t> (256, L.size() - i);
+                float* ch[2] = { L.data() + i, R.data() + i };
+                e.processRouted (ch, inCh, outCh, n, p);
+            }
+        };
+        auto mx = [] (const std::vector<float>& v, size_t from, size_t to)
+        {
+            float m = 0.f; for (size_t i = from; i < to; ++i) m = std::max (m, std::abs (v[i])); return m;
+        };
+        auto impulse = [&] { std::vector<float> v (N, 0.f); v[0] = 1.f; return v; };
+        const size_t echo = 2400;     // 50 ms
+
+        sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f;
+
+        // dry hard left, delay hard right, mono in: the dry impulse only on L, the echo only on R
+        {
+            sd::Params q = p; q.panDry = -1.f; q.panDelay = 1.f;
+            auto L = impulse(), R = std::vector<float> (N, 0.f);
+            runPan (1, 2, q, L, R);
+            CHECK (std::abs (L[0] - 1.f) < 1e-6f && std::abs (R[0]) < 1e-6f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - 1.f) < 1e-4f,
+                   "dry left + delay right: dry only on L (%.3f), echo only on R (%.3f)", L[0], R[echo]);
+        }
+
+        // delay hard right, dry centre: dry on both sides, echo only on the right
+        {
+            sd::Params q = p; q.panDelay = 1.f;
+            auto L = impulse(), R = std::vector<float> (N, 0.f);
+            runPan (1, 2, q, L, R);
+            CHECK (std::abs (L[0] - 1.f) < 1e-6f && std::abs (R[0] - 1.f) < 1e-6f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - 1.f) < 1e-4f,
+                   "delay right, dry centre: dry on both sides, echo only on R");
+        }
+
+        // half way: the far side drops to cos (45 deg) = 0.7071, the near side stays at unity
+        {
+            sd::Params q = p; q.panDry = 0.5f; q.panDelay = -0.5f;
+            auto L = impulse(), R = std::vector<float> (N, 0.f);
+            runPan (1, 2, q, L, R);
+            // dry panned half right: L drops to 0.7071, R stays 1. Delay panned half left: R drops to 0.7071, L stays 1.
+            CHECK (std::abs (L[0] - 0.70711f) < 1e-4f && std::abs (R[0] - 1.f) < 1e-6f &&
+                   std::abs (L[echo] - 1.f) < 1e-4f && std::abs (R[echo] - 0.70711f) < 1e-4f,
+                   "half pan: far side %.4f (want 0.7071), near side unity", L[0]);
+        }
+
+        // centre / default: nothing changes
+        {
+            auto L = impulse(), R = std::vector<float> (N, 0.f);
+            runPan (1, 2, p, L, R);
+            CHECK (L[0] == 1.f && R[0] == 1.f && std::abs (L[echo] - 1.f) < 1e-4f && std::abs (R[echo] - 1.f) < 1e-4f,
+                   "pans at centre: both sides identical, as before");
+        }
+
+        // mono output: the pan knobs have no effect
+        {
+            sd::Params q = p; q.panDry = -1.f; q.panDelay = 1.f;
+            auto L1 = impulse(), R1 = std::vector<float> (N, 0.f), L2 = impulse(), R2 = std::vector<float> (N, 0.f);
+            runPan (1, 1, q, L1, R1); runPan (1, 1, p, L2, R2);
+            double d = 0; for (int i = 0; i < N; ++i) d = std::max (d, (double) std::abs (L1[i] - L2[i]));
+            CHECK (d == 0.0, "mono output: pan knobs ignored (difference %g)", d);
+        }
+
+        // real stereo source: the pan is a balance, the far side fades out while the near side is untouched
+        {
+            sd::Params q = p; q.depth = 0.f; q.panDry = 1.f;
+            std::vector<float> L (N, 0.3f), R (N, 0.2f);
+            runPan (2, 2, q, L, R);
+            CHECK (std::abs (L[N - 1]) < 1e-6f && std::abs (R[N - 1] - 0.2f) < 1e-6f, "stereo source, dry hard right: L removed (%.5f), R untouched (%.4f)", L[N - 1], R[N - 1]);
+        }
+
+        // bypass ignores the pans completely
+        {
+            sd::Params q = p; q.panDry = -1.f; q.panDelay = 1.f; q.bypass = true;
+            std::mt19937 rng (8); std::normal_distribution<float> nd (0.f, 0.2f);
+            std::vector<float> L (N), R (N), x (N);
+            for (auto& v : L) v = nd (rng);
+            x = L;
+            runPan (1, 2, q, L, R);
+            double d = 0; for (int i = 0; i < N; ++i) d = std::max (d, (double) std::max (std::abs (L[i] - x[i]), std::abs (R[i] - x[i])));
+            CHECK (d == 0.0, "bypass: pans neutral, both sides equal the input (difference %g)", d);
+        }
+
+        // swinging the pan knob from hard left to hard right does not click
+        {
+            sd::Engine e; e.prepare (fs); sd::Params q = p; q.depth = 0.f; q.panDry = -1.f;
+            std::vector<float> L (N), R (N);
+            for (int i = 0; i < N; ++i) L[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * i / fs);
+            float maxStep = 0.f, prevL = 0.f, prevR = 0.f;
+            for (size_t i = 0; i < L.size(); i += 256)
+            {
+                if (i == (size_t) (N / 2 / 256 * 256)) q.panDry = 1.f;
+                const int n = (int) std::min<size_t> (256, L.size() - i);
+                float* ch[2] = { L.data() + i, R.data() + i };
+                e.processRouted (ch, 1, 2, n, q);
+                for (int k = 0; k < n; ++k)
+                {
+                    if (i > 0 || k > 0) maxStep = std::max (maxStep, std::max (std::abs (ch[0][k] - prevL), std::abs (ch[1][k] - prevR)));
+                    prevL = ch[0][k]; prevR = ch[1][k];
+                }
+            }
+            CHECK (maxStep < 0.05f, "pan swing L -> R: largest sample step %.4f (smooth)", maxStep);
+        }
+    }
+
     std::printf (fails == 0 ? "\nall tests passed\n" : "\n%d test(s) FAILED\n", fails);
     return fails == 0 ? 0 : 1;
 }

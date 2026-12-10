@@ -9,7 +9,7 @@ namespace
 {
 // layout, in base coordinates
 constexpr int kBayTop = 100, kBayH = 470, kBayW = 320, kBayPitch = 330, kBayLeft = 24, kPad = 12, kInner = 296;
-constexpr int kRightBayX = kBayLeft + 3 * kBayPitch;                 // 1014
+constexpr int kRightBayX = kBayLeft + 4 * kBayPitch;                 // 1344
 constexpr int kRightBayW = sdskin::kBaseW - 24 - kRightBayX;         // 292
 constexpr int kDialW = 140, kDialH = 160, kDialGap = 16;
 
@@ -59,10 +59,12 @@ void SnapDelayLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 }
 
 void SnapDelayLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                                             float sliderPos, float startAngle, float endAngle, juce::Slider&)
+                                             float sliderPos, float startAngle, float endAngle, juce::Slider& s)
 {
+    // the pan knobs carry the L - C - R scale, all the others the 0 - 10 numerals
     vintage::drawKnob (g, juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height),
-                       sliderPos, startAngle, endAngle, 0u, vintage::KnobScale::numerals);
+                       sliderPos, startAngle, endAngle, 0u,
+                       s.getProperties().contains ("pan") ? vintage::KnobScale::pan : vintage::KnobScale::numerals);
 }
 
 void SnapDelayLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&, bool hovered, bool down)
@@ -104,7 +106,7 @@ void SnapDelayContent::resetParam (const String& id)
 
 void SnapDelayContent::resetAll()
 {
-    for (auto* id : { "lo", "hi", "depth", "rate", "snap", "random" }) resetParam (id);
+    for (auto* id : { "lo", "hi", "depth", "rate", "snap", "pandry", "pandelay", "random" }) resetParam (id);
 }
 
 void SnapDelayContent::setRandom (bool on)
@@ -140,9 +142,24 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
     hiRaw     = proc.apvts.getRawParameterValue ("hi");
     rateRaw   = proc.apvts.getRawParameterValue ("rate");
     randomRaw = proc.apvts.getRawParameterValue ("random");
+    panDryRaw   = proc.apvts.getRawParameterValue ("pandry");
+    panDelayRaw = proc.apvts.getRawParameterValue ("pandelay");
 
     auto ms  = [] (double v) { return String (v, 1) + " ms"; };
     auto num = [] (const String& t) { return t.getDoubleValue(); };
+    auto panTo = [] (double v) { return sdui::panText ((float) v); };
+    auto panFrom = [] (const String& t)
+    {
+        const auto s = t.trim().toUpperCase();
+        if (s.startsWithChar ('C')) return 0.0;
+        const double v = s.retainCharacters ("0123456789.").getDoubleValue() / 100.0;
+        if (s.startsWithChar ('L')) return -v;
+        if (s.startsWithChar ('R')) return v;
+        return s.getDoubleValue() / 100.0;
+    };
+
+    panDry.getProperties().set ("pan", true);       // draws the L - C - R scale
+    panDelay.getProperties().set ("pan", true);
 
     setupDial (lo, aLo, "lo", 50.0, ms, num);
     setupDial (hi, aHi, "hi", 150.0, ms, num);
@@ -152,6 +169,11 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
     setupDial (rate, aRate, "rate", 1.0,
                [] (double v) { return String (v, 2) + " Hz"; }, num);
     setupDial (snap, aSnap, "snap", 5.0, ms, num);
+    setupDial (panDry, aPanDry, "pandry", 0.0, panTo, panFrom);
+    setupDial (panDelay, aPanDelay, "pandelay", 0.0, panTo, panFrom);
+
+    addAndMakeVisible (resetPanDry);   resetPanDry.onClick   = [this] { resetParam ("pandry"); };
+    addAndMakeVisible (resetPanDelay); resetPanDelay.onClick = [this] { resetParam ("pandelay"); };
 
     addAndMakeVisible (resetLo);    resetLo.onClick    = [this] { resetParam ("lo"); };
     addAndMakeVisible (resetHi);    resetHi.onClick    = [this] { resetParam ("hi"); };
@@ -168,6 +190,7 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
 
     addAndMakeVisible (delayBar);
     addAndMakeVisible (scope);
+    addAndMakeVisible (panField);
 
     // right-hand panel
     for (int c = 0; c < 2; ++c) { addAndMakeVisible (inMeter[c]); addAndMakeVisible (outMeter[c]); }
@@ -225,7 +248,7 @@ void SnapDelayContent::paint (juce::Graphics& g)
     vintage::drawEngraved (g, "BUILD " __DATE__ " " __TIME__ " UTC", juce::Rectangle<float> (60, H - 30, 400, 14), juce::Justification::left,
                            mutedCream().withAlpha (0.6f), sdui::boldFont (8.5f).withExtraKerningFactor (0.05f));
 
-    for (int b = 0; b < 3; ++b)
+    for (int b = 0; b < 4; ++b)
         vintage::drawRecessedBay (g, juce::Rectangle<float> ((float) (kBayLeft + b * kBayPitch), (float) kBayTop, (float) kBayW, (float) kBayH));
     vintage::drawRecessedBay (g, juce::Rectangle<float> ((float) kRightBayX, (float) kBayTop, (float) kRightBayW, (float) kBayH));
 
@@ -292,6 +315,21 @@ void SnapDelayContent::resized()
         masterReset.setBounds (bx, kBayTop + 386, 204, 40);
     }
 
+    // ---- bay 4: pan
+    {
+        const int x = kBayLeft + 3 * kBayPitch + kPad;
+        cap ("STEREO PAN", x, kBayTop + 10, 200, 20, J::left, 15.f);
+        cap ("PLACES THE CLEAN AND THE DELAYED SIGNAL L - R", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
+        cap ("DRY", x, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        cap ("DELAY", x + kDialW + kDialGap, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        panDry.setBounds (x, dialY, kDialW, kDialH);
+        panDelay.setBounds (x + kDialW + kDialGap, dialY, kDialW, kDialH);
+        resetPanDry.setBounds (x + (kDialW - 76) / 2, resetY, 76, 28);
+        resetPanDelay.setBounds (x + kDialW + kDialGap + (kDialW - 76) / 2, resetY, 76, 28);
+        cap ("STEREO FIELD, STEREO OUTPUT ONLY", x, displayCapY, kInner, 14, J::left, 9.5f);
+        panField.setBounds (x, displayY, kInner, 96);
+    }
+
     // ---- right-hand panel: meters
     const int rx = kRightBayX, rw = kRightBayW;
     const int inCx = rx + rw / 4, outCx = rx + rw * 3 / 4;
@@ -332,6 +370,7 @@ void SnapDelayContent::timerCallback()
     }
     delayBar.setValues (e.delayNowMs.load(), loMs, hiMs);
     scope.setValues (loMs, hiMs, rateRaw->load(), rnd);
+    panField.setValues (panDryRaw->load(), panDelayRaw->load(), e.outChannels.load() >= 2);
 
     for (int c = 0; c < 2; ++c)
     {
