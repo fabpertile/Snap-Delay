@@ -1,0 +1,102 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using juce::String;
+
+juce::AudioProcessorValueTreeState::ParameterLayout SnapDelayProcessor::createLayout()
+{
+    using FP = juce::AudioParameterFloat;
+    using BP = juce::AudioParameterBool;
+    using PID = juce::ParameterID;
+    using Attr = juce::AudioParameterFloatAttributes;
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+
+    auto msAttr = [] { return Attr().withLabel ("ms")
+                                    .withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " ms"; })
+                                    .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); }); };
+
+    // The two delay times the signal snaps between: 0 - 300 ms, linear, so the ten numerals on the knob are 30 ms apart
+    layout.add (std::make_unique<FP> (PID { "lo", 1 }, "Delay Lo", juce::NormalisableRange<float> (0.f, sd::kMaxDelayMs, 0.1f), 50.f, msAttr()));
+    layout.add (std::make_unique<FP> (PID { "hi", 1 }, "Delay Hi", juce::NormalisableRange<float> (0.f, sd::kMaxDelayMs, 0.1f), 150.f, msAttr()));
+
+    // Depth: how much of the delayed signal is added to the clean signal
+    layout.add (std::make_unique<FP> (PID { "depth", 1 }, "Depth", juce::NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f,
+                                      Attr().withLabel ("%")
+                                            .withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.f)) + " %"; })
+                                            .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue() / 100.f; })));
+
+    // Snap LFO rate (two snaps per cycle), skewed so the slow end has room
+    layout.add (std::make_unique<FP> (PID { "rate", 1 }, "LFO Rate", juce::NormalisableRange<float> (0.05f, 20.f, 0.01f, 0.4f), 1.f,
+                                      Attr().withLabel ("Hz")
+                                            .withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " Hz"; })
+                                            .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); })));
+
+    // Snap time: length of the crossfade at each snap (0 = hard cut)
+    layout.add (std::make_unique<FP> (PID { "snap", 1 }, "Snap Time", juce::NormalisableRange<float> (0.f, sd::kMaxSnapMs, 0.1f), 5.f, msAttr()));
+
+    layout.add (std::make_unique<BP> (PID { "random", 1 }, "Random", false));
+    layout.add (std::make_unique<BP> (PID { "bypass", 1 }, "Bypass", false));
+    return layout;
+}
+
+SnapDelayProcessor::SnapDelayProcessor()
+    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "STATE", createLayout())
+{
+    lo     = apvts.getRawParameterValue ("lo");
+    hi     = apvts.getRawParameterValue ("hi");
+    depth  = apvts.getRawParameterValue ("depth");
+    rate   = apvts.getRawParameterValue ("rate");
+    snap   = apvts.getRawParameterValue ("snap");
+    random = apvts.getRawParameterValue ("random");
+    bypass = apvts.getRawParameterValue ("bypass");
+}
+
+bool SnapDelayProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    // mono -> mono or stereo -> stereo
+    const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+    return in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+}
+
+void SnapDelayProcessor::prepareToPlay (double sampleRate, int)
+{
+    engine.prepare (sampleRate);
+}
+
+sd::Params SnapDelayProcessor::readParams() const
+{
+    sd::Params p;
+    p.loMs   = lo->load();
+    p.hiMs   = hi->load();
+    p.depth  = depth->load();
+    p.rateHz = rate->load();
+    p.snapMs = snap->load();
+    p.random = random->load() > 0.5f;
+    p.bypass = bypass->load() > 0.5f;
+    return p;
+}
+
+void SnapDelayProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int channels = std::min (buffer.getNumChannels(), sd::kMaxChannels);
+    if (channels < 1) return;
+    engine.process (buffer.getArrayOfWritePointers(), channels, buffer.getNumSamples(), readParams());
+}
+
+juce::AudioProcessorEditor* SnapDelayProcessor::createEditor() { return new SnapDelayEditor (*this); }
+
+void SnapDelayProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
+}
+
+void SnapDelayProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SnapDelayProcessor(); }

@@ -1,0 +1,54 @@
+# Snap Delay - VST3 plugin
+
+A clean signal plus a second, delayed copy of it. The clean signal is never touched. The delayed copy is added on top, and its delay
+time **snaps** between two values you set, driven by an LFO.
+
+* **LO** and **HI** knobs: the two delay times, each 0 - 300 ms (the ten numerals on a knob are 30 ms apart).
+* **Snap LFO**: a square LFO that snaps twice per cycle (once to each side).
+  * **Rate** knob: 0.05 - 20 Hz, so 0.1 - 40 snaps per second.
+  * **ALTERNATE** plate: the time goes LO, HI, LO, HI ...
+  * **RANDOM** plate: every snap picks a new random time anywhere between LO and HI. (If LO is turned above HI the range is simply
+    the span between the two.)
+  * **Snap Time** knob: 0 - 50 ms. Each snap is a crossfade between the old and the new delay time of this length, so it jumps with
+    no click and no pitch bend. 0 ms is a hard cut (you will hear a click on most material); the default is 5 ms.
+* **Depth** knob: how much of the delayed signal is added to the clean signal, 0 - 100 %.
+* **Bypass**, input / output peak meters and **MASTER RESET ALL**. Each knob also has a RESET button; double-click a knob to reset it too.
+
+Two displays show what is happening: a bar with the delay time right now (white markers = LO and HI), and a plot of the last three
+seconds of delay time, drawn from the snaps the engine really made, so in RANDOM mode you see exactly the values you hear.
+
+## Notes
+* Mono in / mono out, or stereo in / stereo out. Both channels use the same delay time (no stereo offset, no feedback).
+* The LFO is free-running (not tempo-synced). It starts on LO and first snaps to HI after half a cycle.
+* While a snap is in progress the old and new times are mixed with gains that always add up to 1, so if LO = HI the level does not
+  change at all. If the two times differ a lot and the material is uncorrelated there is a tiny level dip of a few ms mid-snap.
+* The crossfade is limited to 45 % of half a cycle, so at high rates a long Snap Time gets shorter rather than overlapping the next snap.
+* Turning LO or HI while it is the active time glides the delay over about 30 ms (tape-style pitch bend, no clicks).
+* The delay uses 4-point cubic interpolation. Reports a 300 ms tail so hosts let the last repeat ring out; no latency is reported.
+* At 0 ms the delayed signal is identical to the clean one, so Depth 100 % is +6 dB.
+
+## Building it without installing anything (GitHub does it for you)
+
+Same routine as Phase Width 4:
+
+1. Create a new public repository on github.com, e.g. `snap-delay`.
+2. Upload **everything** from this folder (`Source`, `tests`, `CMakeLists.txt`, `README.md`, `.gitignore`, and the hidden `.github` folder -
+   in Finder press **Cmd + Shift + .** to show hidden files).
+3. Open the **Actions** tab, choose **Build Snap Delay (macOS VST3)**, click **Run workflow** (it also runs by itself after an upload).
+   It takes about 10 - 15 minutes.
+4. When the run has a green tick, download **SnapDelay-VST3-mac** from *Artifacts* at the bottom of the run.
+5. Unzip it and put `Snap Delay.vst3` in `/Library/Audio/Plug-Ins/VST3/` (or `~/Library/Audio/Plug-Ins/VST3/`).
+6. Restart Nuendo and re-scan: **Studio > VST Plug-in Manager**. The plugin is under *Fx > Delay*.
+
+**If macOS says the plugin can't be opened** (it is not notarised): `xattr -cr "/Library/Audio/Plug-Ins/VST3/Snap Delay.vst3"`, then rescan.
+
+**If the build fails:** open the failed run, click the red step, and send the last 30 lines of the log.
+
+## Look
+Same interface as AUTO AIUTO and Phase Width 4: hammertone enamel panel with scratches and scuffs, bakelite knobs with engraved
+scales, lamp-lit plate buttons, LED meters, recessed windows. It is all drawn in code (`Source/VintageArt.h`, identical to the
+Phase Width 4 copy), with no image files. The window resizes from the bottom-right grip (or by the host) and keeps its proportions.
+The title strip shows the build time.
+
+## Running the audio tests yourself (optional, needs a C++ compiler)
+`cd tests && g++ -O2 -std=c++17 -I../Source test_dsp.cpp -o test_dsp && ./test_dsp`
