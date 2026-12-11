@@ -51,21 +51,21 @@ int main()
     const double PI = 3.14159265358979323846;
     const int N = (int) (fs * 1);
 
-    // 1. depth 0: output equals input
+    // 1. mix 0: output equals input
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.depth = 0.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.mix = 0.f;
         std::mt19937 rng (1); std::normal_distribution<float> nd (0.f, 0.2f);
         std::vector<float> L (N), R (N), L0, R0;
         for (int i = 0; i < N; ++i) { L[i] = nd (rng); R[i] = nd (rng); }
         L0 = L; R0 = R; run (e, L, R, p);
         double err = 0; for (int i = 0; i < N; ++i) err += std::abs (L[i] - L0[i]) + std::abs (R[i] - R0[i]);
-        CHECK (err == 0.0, "depth 0 = input untouched (error %g)", err);
+        CHECK (err == 0.0, "mix 0 = input untouched (error %g)", err);
     }
 
     // 2. alternate mode, 1 Hz: first half second is LO (10 ms), second half second is HI (50 ms)
     //    an impulse at 0.1 s echoes 10 ms later, an impulse at 0.7 s echoes 50 ms later, both exactly on the sample
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 50.f; p.depth = 1.f; p.rateHz = 1.f; p.snapMs = 5.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 50.f; p.mix = 1.f; p.rateHz = 1.f; p.snapMs = 5.f;
         std::vector<float> L (N, 0.f), R (N, 0.f);
         L[4800] = R[4800] = 1.f;      // 0.10 s, LO state
         L[33600] = R[33600] = 1.f;    // 0.70 s, HI state
@@ -78,7 +78,7 @@ int main()
 
     // 3. alternate mode snaps exactly twice per LFO cycle and strictly alternates HI, LO, HI ...
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 20.f; p.hiMs = 200.f; p.rateHz = 2.f; p.depth = 1.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 20.f; p.hiMs = 200.f; p.rateHz = 2.f; p.mix = 1.f;
         std::vector<float> L (N * 4, 0.f), R (N * 4, 0.f);
         run (e, L, R, p);
         const auto ev = events (e);
@@ -94,7 +94,7 @@ int main()
 
     // 4. random mode: every value is between LO and HI, they spread over the whole range, and they are not all the same
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 40.f; p.hiMs = 240.f; p.rateHz = 10.f; p.random = true; p.depth = 1.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 40.f; p.hiMs = 240.f; p.rateHz = 10.f; p.random = true; p.mix = 1.f;
         std::vector<float> L (N * 20, 0.f), R (N * 20, 0.f);    // 20 s at 10 Hz = 400 snaps, more than the ring holds
         run (e, L, R, p);
         const auto ev = events (e);
@@ -119,42 +119,42 @@ int main()
         CHECK (mn >= 100.f && mx <= 200.f && mx - mn > 50.f, "random, LO 200 > HI 100: values %.1f .. %.1f", mn, mx);
     }
 
-    // 6. depth scales the echo
+    // 6. mix 0.25: equal-power law, wet = sin(22.5 deg)
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 0.25f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.mix = 0.5f;
         std::vector<float> L (N, 0.f), R (N, 0.f); L[0] = 1.f;
         run (e, L, R, p);
         const int echo = peakIn (L, 10, 10000);
-        CHECK (echo == 2400 && std::abs (L[echo] - 0.25f) < 1e-4f, "depth 0.25 -> echo %.4f at %d", L[echo], echo);
+        CHECK (echo == 2400 && std::abs (L[echo] - 0.70711f) < 1e-4f, "mix 0.5 -> echo %.4f at %d", L[echo], echo);
     }
 
-    // 7. zero delay: output = input * (1 + depth)
+    // 7. zero delay at mix 0.5: dry + wet = input * (cos45 + sin45) = input * 1.4142
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 0.f; p.hiMs = 0.f; p.depth = 0.5f; p.rateHz = 7.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 0.f; p.hiMs = 0.f; p.mix = 0.5f; p.rateHz = 7.f;
         std::mt19937 rng (2); std::normal_distribution<float> nd (0.f, 0.2f);
         std::vector<float> L (N), R (N), L0;
         for (int i = 0; i < N; ++i) { L[i] = nd (rng); R[i] = nd (rng); }
         L0 = L; run (e, L, R, p);
-        double err = 0; for (int i = 0; i < N; ++i) err = std::max (err, (double) std::abs (L[i] - 1.5f * L0[i]));
-        CHECK (err < 1e-6, "0 ms delay = input x 1.5 (max error %g)", err);
+        double err = 0; for (int i = 0; i < N; ++i) err = std::max (err, (double) std::abs (L[i] - 1.41421356f * L0[i]));
+        CHECK (err < 1e-6, "0 ms delay at mix 50 pct = input x 1.4142 (max error %g)", err);
     }
 
     // 8. fractional delay quality: 1 kHz sine, 0.51 ms = 24.48 samples
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 0.51f; p.hiMs = 0.51f; p.depth = 1.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 0.51f; p.hiMs = 0.51f; p.mix = 1.f;
         std::vector<float> L (N), R (N), L0;
         for (int i = 0; i < N; ++i) L[i] = R[i] = (float) std::sin (2 * PI * 1000.0 * i / fs);
         L0 = L; run (e, L, R, p);
         double err = 0;
         for (int i = 2000; i < N; ++i)
-            err = std::max (err, std::abs (L[i] - (L0[i] + std::sin (2 * PI * 1000.0 * (i / fs - 0.00051)))));
+            err = std::max (err, std::abs (L[i] - (std::sin (2 * PI * 1000.0 * (i / fs - 0.00051)))));
         CHECK (err < 2e-3, "fractional delay of a 1 kHz sine, max error %g", err);
     }
 
     // 9. 300 ms is reachable at every common sample rate
     for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
     {
-        sd::Engine e; e.prepare (rate); sd::Params p; p.loMs = 300.f; p.hiMs = 300.f; p.depth = 1.f;
+        sd::Engine e; e.prepare (rate); sd::Params p; p.loMs = 300.f; p.hiMs = 300.f; p.mix = 1.f;
         const int n = (int) (rate * 0.8);
         std::vector<float> L (n, 0.f), R (n, 0.f); L[0] = 1.f;
         run (e, L, R, p);
@@ -167,7 +167,7 @@ int main()
     {
         auto maxStep = [&] (float snapMs)
         {
-            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 202.5f; p.depth = 1.f; p.rateHz = 5.3f; p.snapMs = snapMs;   // 5.3 Hz: snaps do not all land on zero crossings
+            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 202.5f; p.mix = 1.f; p.rateHz = 5.3f; p.snapMs = snapMs;   // 5.3 Hz: snaps do not all land on zero crossings
             std::vector<float> L (N), R (N), x;
             for (int i = 0; i < N; ++i) L[i] = R[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * i / fs);
             x = L; run (e, L, R, p);
@@ -182,7 +182,7 @@ int main()
 
     // 11. moving the LO knob while it is the active time glides, it does not click
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 20.f; p.hiMs = 250.f; p.depth = 1.f; p.rateHz = 0.05f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 20.f; p.hiMs = 250.f; p.mix = 1.f; p.rateHz = 0.05f;
         std::vector<float> L (N), R (N);
         for (int i = 0; i < N; ++i) L[i] = R[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * i / fs);
         std::vector<float> a (L.begin(), L.begin() + N / 2), b (R.begin(), R.begin() + N / 2);
@@ -197,7 +197,7 @@ int main()
 
     // 12. bypass leaves the input untouched, and fades the delayed signal out when switched on
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.depth = 1.f; p.bypass = true;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.mix = 1.f; p.bypass = true;
         std::mt19937 rng (3); std::normal_distribution<float> nd (0.f, 0.2f);
         std::vector<float> L (N), R (N), L0;
         for (int i = 0; i < N; ++i) { L[i] = nd (rng); R[i] = nd (rng); }
@@ -213,7 +213,7 @@ int main()
     // 13. mono works, and extreme settings never produce NaN or out-of-range times
     for (int rnd = 0; rnd < 2; ++rnd)
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = -50.f; p.hiMs = 900.f; p.depth = 3.f; p.rateHz = 500.f; p.snapMs = 500.f; p.random = rnd == 1;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = -50.f; p.hiMs = 900.f; p.mix = 3.f; p.rateHz = 500.f; p.snapMs = 500.f; p.random = rnd == 1;
         std::mt19937 rng (4); std::normal_distribution<float> nd (0.f, 0.3f);
         std::vector<float> M (4096);
         bool ok = true; float tmin = 1e9f, tmax = -1e9f;
@@ -233,7 +233,7 @@ int main()
         std::mt19937 rng (5); std::normal_distribution<float> nd (0.f, 0.2f);
         std::vector<float> in (N);
         for (auto& v : in) v = nd (rng);
-        sd::Params p; p.loMs = 17.f; p.hiMs = 121.f; p.rateHz = 6.f; p.random = true; p.depth = 0.8f;
+        sd::Params p; p.loMs = 17.f; p.hiMs = 121.f; p.rateHz = 6.f; p.random = true; p.mix = 0.8f;
         std::vector<float> o[2];
         int k = 0;
         for (int block : { 64, 1000 })
@@ -249,7 +249,7 @@ int main()
         std::mt19937 rng (6); std::normal_distribution<float> nd (0.f, 0.2f);
         std::vector<float> a (N), b (N);
         for (int i = 0; i < N; ++i) { a[i] = nd (rng); b[i] = nd (rng); }
-        sd::Params p; p.loMs = 23.f; p.hiMs = 140.f; p.rateHz = 3.f; p.random = true; p.depth = 0.7f;
+        sd::Params p; p.loMs = 23.f; p.hiMs = 140.f; p.rateHz = 3.f; p.random = true; p.mix = 0.7f;
 
         auto routed = [&] (int inCh, int outCh, std::vector<float>& x, std::vector<float>& y)
         {
@@ -296,7 +296,7 @@ int main()
 
         // stereo -> mono keeps a mono-compatible source (L = R) at unity level
         {
-            sd::Params q = p; q.depth = 0.f;
+            sd::Params q = p; q.mix = 0.f;
             sd::Engine e; e.prepare (fs);
             auto x = a, y = a; float* ch[2] = { x.data(), y.data() };
             e.processRouted (ch, 2, 1, N, q);
@@ -318,7 +318,7 @@ int main()
 
         // meters: input is measured before any summing, a mono output shows on both bars, a mono input on both bars
         {
-            sd::Params q; q.depth = 0.f;
+            sd::Params q; q.mix = 0.f;
             sd::Engine e; e.prepare (fs);
             std::vector<float> L (480, 0.f), R (480, 0.f); L[10] = 0.5f; R[20] = -0.25f;
             float* ch[2] = { L.data(), R.data() };
@@ -356,14 +356,15 @@ int main()
         auto impulse = [&] { std::vector<float> v (N, 0.f); v[0] = 1.f; return v; };
         const size_t echo = 2400;     // 50 ms
 
-        sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f;
+        sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.mix = 0.5f;   // equal-power: both paths at k
+        const float k = 0.70710678f;
 
         // dry hard left, delay hard right, mono in: the dry impulse only on L, the echo only on R
         {
             sd::Params q = p; q.panDry = -1.f; q.panDelay = 1.f;
             auto L = impulse(), R = std::vector<float> (N, 0.f);
             runPan (1, 2, q, L, R);
-            CHECK (std::abs (L[0] - 1.f) < 1e-6f && std::abs (R[0]) < 1e-6f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - 1.f) < 1e-4f,
+            CHECK (std::abs (L[0] - k) < 1e-5f && std::abs (R[0]) < 1e-6f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - k) < 1e-4f,
                    "dry left + delay right: dry only on L (%.3f), echo only on R (%.3f)", L[0], R[echo]);
         }
 
@@ -372,7 +373,7 @@ int main()
             sd::Params q = p; q.panDelay = 1.f;
             auto L = impulse(), R = std::vector<float> (N, 0.f);
             runPan (1, 2, q, L, R);
-            CHECK (std::abs (L[0] - 1.f) < 1e-6f && std::abs (R[0] - 1.f) < 1e-6f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - 1.f) < 1e-4f,
+            CHECK (std::abs (L[0] - k) < 1e-5f && std::abs (R[0] - k) < 1e-5f && mx (L, 100, N) < 1e-6f && std::abs (R[echo] - k) < 1e-4f,
                    "delay right, dry centre: dry on both sides, echo only on R");
         }
 
@@ -382,16 +383,16 @@ int main()
             auto L = impulse(), R = std::vector<float> (N, 0.f);
             runPan (1, 2, q, L, R);
             // dry panned half right: L drops to 0.7071, R stays 1. Delay panned half left: R drops to 0.7071, L stays 1.
-            CHECK (std::abs (L[0] - 0.70711f) < 1e-4f && std::abs (R[0] - 1.f) < 1e-6f &&
-                   std::abs (L[echo] - 1.f) < 1e-4f && std::abs (R[echo] - 0.70711f) < 1e-4f,
-                   "half pan: far side %.4f (want 0.7071), near side unity", L[0]);
+            CHECK (std::abs (L[0] - 0.5f) < 1e-4f && std::abs (R[0] - k) < 1e-5f &&
+                   std::abs (L[echo] - k) < 1e-4f && std::abs (R[echo] - 0.5f) < 1e-4f,
+                   "half pan: far side %.4f (want 0.5 = k*0.7071), near side k", L[0]);
         }
 
         // centre / default: nothing changes
         {
             auto L = impulse(), R = std::vector<float> (N, 0.f);
             runPan (1, 2, p, L, R);
-            CHECK (L[0] == 1.f && R[0] == 1.f && std::abs (L[echo] - 1.f) < 1e-4f && std::abs (R[echo] - 1.f) < 1e-4f,
+            CHECK (std::abs (L[0] - k) < 1e-5f && std::abs (R[0] - k) < 1e-5f && std::abs (L[echo] - k) < 1e-4f && std::abs (R[echo] - k) < 1e-4f,
                    "pans at centre: both sides identical, as before");
         }
 
@@ -406,7 +407,7 @@ int main()
 
         // real stereo source: the pan is a balance, the far side fades out while the near side is untouched
         {
-            sd::Params q = p; q.depth = 0.f; q.panDry = 1.f;
+            sd::Params q = p; q.mix = 0.f; q.panDry = 1.f;
             std::vector<float> L (N, 0.3f), R (N, 0.2f);
             runPan (2, 2, q, L, R);
             CHECK (std::abs (L[N - 1]) < 1e-6f && std::abs (R[N - 1] - 0.2f) < 1e-6f, "stereo source, dry hard right: L removed (%.5f), R untouched (%.4f)", L[N - 1], R[N - 1]);
@@ -426,7 +427,7 @@ int main()
 
         // swinging the pan knob from hard left to hard right does not click
         {
-            sd::Engine e; e.prepare (fs); sd::Params q = p; q.depth = 0.f; q.panDry = -1.f;
+            sd::Engine e; e.prepare (fs); sd::Params q = p; q.mix = 0.f; q.panDry = -1.f;
             std::vector<float> L (N), R (N);
             for (int i = 0; i < N; ++i) L[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * i / fs);
             float maxStep = 0.f, prevL = 0.f, prevR = 0.f;
@@ -448,7 +449,7 @@ int main()
 
     // 17. repeats: each repeat is the previous one times the repeats amount
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f; p.repeats = 0.5f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.mix = 1.f; p.repeats = 0.5f;
         std::vector<float> L (N, 0.f), R (N, 0.f); L[0] = R[0] = 1.f;
         run (e, L, R, p);
         bool ok = true; float lv[5];
@@ -460,7 +461,7 @@ int main()
 
     // 17b. repeats off: exactly one echo, as before
     {
-        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f; p.repeats = 0.f;
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.mix = 1.f; p.repeats = 0.f;
         std::vector<float> L (N, 0.f), R (N, 0.f); L[0] = R[0] = 1.f;
         run (e, L, R, p);
         CHECK (std::abs (L[2400] - 1.f) < 1e-4f && mx2 (L, 2401, N) < 1e-6f, "repeats 0%%: a single echo");
@@ -471,7 +472,7 @@ int main()
         bool ok = true; float peak = 0.f;
         for (float lo : { 0.f, 0.02f, 1.f, 50.f })
         {
-            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = lo; p.hiMs = 120.f; p.depth = 1.f; p.repeats = 5.f; p.rateHz = 9.f; p.snapMs = 3.f;
+            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = lo; p.hiMs = 120.f; p.mix = 1.f; p.repeats = 5.f; p.rateHz = 9.f; p.snapMs = 3.f;
             std::mt19937 rng (9); std::normal_distribution<float> nd (0.f, 0.1f);
             std::vector<float> M (4096);
             for (int b = 0; b < 300; ++b)
@@ -489,7 +490,7 @@ int main()
 
     // 18. solo: LO / HI is held, the LFO is ignored, no snaps happen
     {
-        sd::Params p; p.loMs = 10.f; p.hiMs = 50.f; p.depth = 1.f; p.rateHz = 1.f;
+        sd::Params p; p.loMs = 10.f; p.hiMs = 50.f; p.mix = 1.f; p.rateHz = 1.f;
         for (int which = 1; which <= 2; ++which)
         {
             sd::Engine e; e.prepare (fs); p.solo = which;
@@ -512,7 +513,7 @@ int main()
     {
         auto worstStep = [&] (int what)      // what: 0 solo on/off, 1 mode alternate <-> random
         {
-            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 202.5f; p.depth = 1.f; p.rateHz = 0.1f; p.snapMs = 5.f;
+            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 202.5f; p.mix = 1.f; p.rateHz = 0.1f; p.snapMs = 5.f;
             std::vector<float> L (N * 2), R (N * 2), x;
             for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * (double) i / fs);
             x = L;

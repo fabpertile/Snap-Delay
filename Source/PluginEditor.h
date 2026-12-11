@@ -56,11 +56,11 @@ private:
     std::atomic<float>* soloLoRaw = nullptr;
     std::atomic<float>* soloHiRaw = nullptr;
 
-    juce::Slider lo, hi, depth, repeats, rate, snap, panDry, panDelay;
-    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetDepth { "RESET" }, resetRepeats { "RESET" }, resetRate { "RESET" },
+    juce::Slider lo, hi, mix, repeats, rate, snap, panDry, panDelay;
+    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetMix { "RESET" }, resetRepeats { "RESET" }, resetRate { "RESET" },
                      resetSnap { "RESET" }, resetPanDry { "RESET" }, resetPanDelay { "RESET" };
     juce::TextButton soloLoBtn { "SOLO" }, soloHiBtn { "SOLO" };
-    std::unique_ptr<SliderAtt> aLo, aHi, aDepth, aRepeats, aRate, aSnap, aPanDry, aPanDelay;
+    std::unique_ptr<SliderAtt> aLo, aHi, aMix, aRepeats, aRate, aSnap, aPanDry, aPanDelay;
     sdui::PanField panField;
     juce::TextButton modeAlt { "ALTERNATE" }, modeRnd { "RANDOM" };
     sdui::DelayBar delayBar;

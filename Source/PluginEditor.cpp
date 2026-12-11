@@ -107,7 +107,7 @@ void SnapDelayContent::resetParam (const String& id)
 
 void SnapDelayContent::resetAll()
 {
-    for (auto* id : { "lo", "hi", "depth", "repeats", "rate", "snap", "pandry", "pandelay", "random", "sololo", "solohi" }) resetParam (id);
+    for (auto* id : { "lo", "hi", "mix", "repeats", "rate", "snap", "pandry", "pandelay", "random", "sololo", "solohi" }) resetParam (id);
 }
 
 void SnapDelayContent::setSolo (int which)
@@ -181,9 +181,9 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
 
     setupDial (lo, aLo, "lo", 50.0, ms, num);
     setupDial (hi, aHi, "hi", 150.0, ms, num);
-    setupDial (depth, aDepth, "depth", 0.5,
-               [] (double v) { return String (juce::roundToInt (v * 100.0)) + " %"; },
-               [] (const String& t) { return t.getDoubleValue() / 100.0; });
+    setupDial (mix, aMix, "mix", 0.5,
+               [] (double v) { const int pc = juce::roundToInt (v * 100.0); return pc <= 0 ? String ("DRY") : (pc >= 100 ? String ("WET") : String (pc) + " %"); },
+               [] (const String& t) { const auto s = t.trim().toUpperCase(); return s.startsWithChar ('D') ? 0.0 : (s.startsWithChar ('W') ? 1.0 : s.getDoubleValue() / 100.0); });
     setupDial (rate, aRate, "rate", 1.0,
                [] (double v) { return String (v, 2) + " Hz"; }, num);
     setupDial (snap, aSnap, "snap", 5.0, ms, num);
@@ -206,7 +206,7 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
 
     addAndMakeVisible (resetLo);    resetLo.onClick    = [this] { resetParam ("lo"); };
     addAndMakeVisible (resetHi);    resetHi.onClick    = [this] { resetParam ("hi"); };
-    addAndMakeVisible (resetDepth); resetDepth.onClick = [this] { resetParam ("depth"); };
+    addAndMakeVisible (resetMix);   resetMix.onClick   = [this] { resetParam ("mix"); };
     addAndMakeVisible (resetRate);  resetRate.onClick  = [this] { resetParam ("rate"); };
     addAndMakeVisible (resetSnap);  resetSnap.onClick  = [this] { resetParam ("snap"); };
 
@@ -335,14 +335,14 @@ void SnapDelayContent::resized()
     // ---- bay 4: mix (next to the meters)
     {
         const int x = kBayLeft + 3 * kBayPitch + kPad;
-        cap ("MIX", x, kBayTop + 10, 200, 20, J::left, 15.f);
-        cap ("HOW MUCH DELAY, AND HOW LONG IT RINGS", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
-        cap ("DEPTH", x, dialY - 16, kDialW, 14, J::centred, 10.5f);
-        cap ("REPEATS", x + kDialW + kDialGap, dialY - 16, kDialW, 14, J::centred, 10.5f);
-        depth.setBounds (x, dialY, kDialW, kDialH);
-        repeats.setBounds (x + kDialW + kDialGap, dialY, kDialW, kDialH);
-        resetDepth.setBounds (x + (kDialW - 76) / 2, resetY, 76, 28);
-        resetRepeats.setBounds (x + kDialW + kDialGap + (kDialW - 76) / 2, resetY, 76, 28);
+        cap ("REPEATS & MIX", x, kBayTop + 10, 200, 20, J::left, 15.f);
+        cap ("HOW LONG IT RINGS, AND DRY / WET BALANCE", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
+        cap ("REPEATS", x, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        cap ("MIX", x + kDialW + kDialGap, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        repeats.setBounds (x, dialY, kDialW, kDialH);
+        mix.setBounds (x + kDialW + kDialGap, dialY, kDialW, kDialH);
+        resetRepeats.setBounds (x + (kDialW - 76) / 2, resetY, 76, 28);
+        resetMix.setBounds (x + kDialW + kDialGap + (kDialW - 76) / 2, resetY, 76, 28);
         const int bx = x + (kInner - 204) / 2;
         bypass.setBounds (bx, kBayTop + 330, 204, 46);
         masterReset.setBounds (bx, kBayTop + 386, 204, 40);

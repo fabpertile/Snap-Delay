@@ -19,11 +19,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnapDelayProcessor::createLa
     layout.add (std::make_unique<FP> (PID { "lo", 1 }, "Delay Lo", juce::NormalisableRange<float> (0.f, sd::kMaxDelayMs, 0.1f), 50.f, msAttr()));
     layout.add (std::make_unique<FP> (PID { "hi", 1 }, "Delay Hi", juce::NormalisableRange<float> (0.f, sd::kMaxDelayMs, 0.1f), 150.f, msAttr()));
 
-    // Depth: how much of the delayed signal is added to the clean signal
-    layout.add (std::make_unique<FP> (PID { "depth", 1 }, "Depth", juce::NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f,
+    // Mix: 0 = clean signal only, 50 % = clean and delayed equal, 100 % = delayed signal only
+    layout.add (std::make_unique<FP> (PID { "mix", 1 }, "Mix", juce::NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f,
                                       Attr().withLabel ("%")
-                                            .withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.f)) + " %"; })
-                                            .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue() / 100.f; })));
+                                            .withStringFromValueFunction ([] (float v, int) { const int pc = juce::roundToInt (v * 100.f); return pc <= 0 ? String ("DRY") : (pc >= 100 ? String ("WET") : String (pc) + " %"); })
+                                            .withValueFromStringFunction ([] (const String& t) { const auto s = t.trim().toUpperCase(); return s.startsWithChar ('D') ? 0.f : (s.startsWithChar ('W') ? 1.f : s.getFloatValue() / 100.f); })));
 
     // Snap LFO rate (two snaps per cycle), skewed so the slow end has room
     layout.add (std::make_unique<FP> (PID { "rate", 1 }, "LFO Rate", juce::NormalisableRange<float> (0.05f, 20.f, 0.01f, 0.4f), 1.f,
@@ -75,7 +75,7 @@ SnapDelayProcessor::SnapDelayProcessor()
 {
     lo     = apvts.getRawParameterValue ("lo");
     hi     = apvts.getRawParameterValue ("hi");
-    depth  = apvts.getRawParameterValue ("depth");
+    mix    = apvts.getRawParameterValue ("mix");
     rate   = apvts.getRawParameterValue ("rate");
     snap   = apvts.getRawParameterValue ("snap");
     repeats  = apvts.getRawParameterValue ("repeats");
@@ -104,7 +104,7 @@ sd::Params SnapDelayProcessor::readParams() const
     sd::Params p;
     p.loMs   = lo->load();
     p.hiMs   = hi->load();
-    p.depth  = depth->load();
+    p.mix    = mix->load();
     p.rateHz = rate->load();
     p.snapMs = snap->load();
     p.repeats  = repeats->load();

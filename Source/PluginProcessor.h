@@ -38,7 +38,7 @@ private:
     sd::Params readParams() const;
     std::atomic<float>* lo;
     std::atomic<float>* hi;
-    std::atomic<float>* depth;
+    std::atomic<float>* mix;
     std::atomic<float>* rate;
     std::atomic<float>* snap;
     std::atomic<float>* repeats;

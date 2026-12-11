@@ -1,6 +1,6 @@
 // Dsp.h - the whole audio engine, with no JUCE dependency (so it can be tested on its own).
 // Input -> clean path, untouched
-//       -> delay line (0 - 300 ms) whose time SNAPS between a LO and a HI value, then Depth gain, summed onto the clean path.
+//       -> delay line (0 - 300 ms) whose time SNAPS between a LO and a HI value, then MIXED with the clean path (equal-power: 0 = clean only, 50 % = equal, 100 % = delayed only).
 //
 // The snap LFO is a square LFO: every half cycle it fires one snap.
 //   ALTERNATE: the time goes LO, HI, LO, HI ...
@@ -71,7 +71,7 @@ struct Params
 {
     float loMs    = 50.f;    // 0 .. 300 ms, the short time
     float hiMs    = 150.f;   // 0 .. 300 ms, the long time
-    float depth   = 0.5f;    // 0 .. 1, level of the delayed signal
+    float mix     = 0.5f;    // 0 = clean only, 0.5 = clean and delayed equal, 1 = delayed only
     float rateHz  = 1.f;     // snap LFO rate; it snaps twice per cycle
     float snapMs  = 5.f;     // 0 .. 50 ms, length of the crossfade at each snap (0 = hard cut)
     bool  random  = false;   // false = alternate LO / HI, true = random time between LO and HI
@@ -120,7 +120,7 @@ public:
         for (auto& d : line) d.prepare (fs, kMaxDelayMs);
         sLo.setTime (0.030f, fs);
         sHi.setTime (0.030f, fs);
-        sDepth.setTime (0.015f, fs);
+        sMix.setTime (0.015f, fs);
         sPanDry.setTime (0.015f, fs);
         sPanWet.setTime (0.015f, fs);
         sFb.setTime (0.015f, fs);
@@ -142,7 +142,7 @@ public:
 
         const float loT = clampf (p.loMs, 0.f, kMaxDelayMs);
         const float hiT = clampf (p.hiMs, 0.f, kMaxDelayMs);
-        const float gT  = p.bypass ? 0.f : clampf (p.depth, 0.f, 1.f);
+        const float gT  = p.bypass ? 0.f : clampf (p.mix, 0.f, 1.f);   // bypass = fully dry
         const float pdT = p.bypass ? 0.f : clampf (p.panDry,   -1.f, 1.f);     // bypass is neutral: centre, no delay
         const float pwT = p.bypass ? 0.f : clampf (p.panDelay, -1.f, 1.f);
         const float fbT = clampf (p.repeats, 0.f, kMaxRepeats);
@@ -156,7 +156,7 @@ public:
 
         if (firstBlock)
         {
-            sLo.snap (loT); sHi.snap (hiT); sDepth.snap (gT); sPanDry.snap (pdT); sPanWet.snap (pwT); sFb.snap (fbT);
+            sLo.snap (loT); sHi.snap (hiT); sMix.snap (gT); sPanDry.snap (pdT); sPanWet.snap (pwT); sFb.snap (fbT);
             r = rand01();
             lastSolo = solo; lastRandom = p.random;
             lastHalf = solo == 2 ? 1 : 0;
@@ -171,7 +171,8 @@ public:
         {
             const float lo = sLo.process (loT);
             const float hi = sHi.process (hiT);
-            const float g  = sDepth.process (gT);
+            const float mx = sMix.process (gT);
+            const float dryG = std::cos (mx * 1.57079633f), wetG = std::sin (mx * 1.57079633f);   // equal-power
             const float fb = sFb.process (fbT);
 
             float dg[2] = { 1.f, 1.f }, wg[2] = { 1.f, 1.f };      // per-channel gains of the clean and the delayed signal
@@ -217,7 +218,7 @@ public:
                 line[c].write (w);
                 float y = gc * line[c].read (dC);
                 if (gp > 0.f) y += gp * line[c].read (dP);
-                const float o = dg[c] * x + g * wg[c] * y;    // clean signal + delayed signal, each panned
+                const float o = dryG * dg[c] * x + wetG * wg[c] * y;    // clean signal + delayed signal, each panned
                 ch[c][i] = o;
                 pkOut[c] = std::max (pkOut[c], std::abs (o));
                 line[c].advance();
@@ -308,7 +309,7 @@ private:
     float r = 0.5f;
     float curD = 50.f, prevD = 50.f, fade = 1.f;
     DelayLine line[kMaxChannels];
-    Smooth sLo, sHi, sDepth, sPanDry, sPanWet, sFb;
+    Smooth sLo, sHi, sMix, sPanDry, sPanWet, sFb;
     bool firstBlock = true;
 };
 } // namespace sd

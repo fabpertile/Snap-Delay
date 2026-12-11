@@ -15,11 +15,13 @@ time **snaps** between two values you set, driven by an LFO.
   LO and HI to the beat one at a time. Only one solo can be on; press the lit one again to turn it off. The history plot says
   "SOLO LO / HI: HELD AT ..." while it is on. Switching solo on or off crossfades like a normal snap, so it never clicks.
   Solo is a plugin parameter, so it is saved with the project: if the snapping seems to have stopped, check the SOLO plates.
-* **Depth** knob: how much of the delayed signal is added to the clean signal, 0 - 100 %.
+* **Mix** knob (next to Repeats): 0 % = DRY (clean signal only), 50 % = clean and delayed equal, 100 % = WET (delayed signal only).
+  It is an equal-power crossfade (dry = cos, wet = sin), so 50 % has both at -3 dB and the overall level stays steady across the knob.
+  Bypass is fully dry.
 * **Repeats** knob: how much of the delayed signal is fed back into the delay, 0 - 90 %. 0 % is a single echo; at 50 % each repeat is
   half the level of the one before it (-6 dB), at 90 % it rings on for a long time. It is limited to 90 % so it always dies away.
-  The repeats pass through the snapping delay, so each repeat can land on a different time. Repeats are not scaled by Depth, only
-  heard through it (Depth 0 % = no delay in the output at all, but the delay line is still running).
+  The repeats pass through the snapping delay, so each repeat can land on a different time. Repeats are not scaled by Mix, only
+  heard through it (Mix at DRY = no delay in the output at all, but the delay line is still running).
 * **Dry pan** and **Delay pan** knobs (L - C - R): place the clean signal and the delayed signal independently, e.g. clean on the left and
   the snapping echoes on the right. A small stereo-field display shows both. Details:
   * Needs a stereo output. With a mono output the pan knobs do nothing and the display says so.
@@ -31,7 +33,7 @@ time **snaps** between two values you set, driven by an LFO.
 Two displays show what is happening: a bar with the delay time right now (white markers = LO and HI), and a plot of the last three
 seconds of delay time, drawn from the snaps the engine really made, so in RANDOM mode you see exactly the values you hear.
 
-Panel order, left to right: Delay Range (LO, HI, SOLO), Snap LFO (Rate, Snap Time, mode), Stereo Pan (Dry, Delay), Mix (Depth, Repeats,
+Panel order, left to right: Delay Range (LO, HI, SOLO), Snap LFO (Rate, Snap Time, mode), Stereo Pan (Dry, Delay), Repeats & Mix (Repeats, Mix,
 Bypass, Master Reset), then the input / output meters.
 
 ## Notes
@@ -47,7 +49,7 @@ Bypass, Master Reset), then the input / output meters.
 * The crossfade is limited to 45 % of half a cycle, so at high rates a long Snap Time gets shorter rather than overlapping the next snap.
 * Turning LO or HI while it is the active time glides the delay over about 30 ms (tape-style pitch bend, no clicks).
 * The delay uses 4-point cubic interpolation. Reports a 300 ms tail so hosts let the last repeat ring out; no latency is reported.
-* At 0 ms the delayed signal is identical to the clean one, so Depth 100 % is +6 dB.
+* At 0 ms the delayed signal is identical to the clean one, so the delayed and clean signals add in phase: Mix 50 % is +3 dB (both at -3 dB, summed), DRY and WET are 0 dB.
 
 ## Building it without installing anything (GitHub does it for you)
 
