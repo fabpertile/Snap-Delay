@@ -53,6 +53,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnapDelayProcessor::createLa
     layout.add (std::make_unique<FP> (PID { "pandry", 1 }, "Dry Pan", juce::NormalisableRange<float> (-1.f, 1.f, 0.01f), 0.f, panAttr()));
     layout.add (std::make_unique<FP> (PID { "pandelay", 1 }, "Delay Pan", juce::NormalisableRange<float> (-1.f, 1.f, 0.01f), 0.f, panAttr()));
 
+    // Repeats: how much of the delayed signal is fed back into the delay (0 = one echo). Limited to 90 % so it always dies away.
+    layout.add (std::make_unique<FP> (PID { "repeats", 1 }, "Repeats", juce::NormalisableRange<float> (0.f, sd::kMaxRepeats, 0.001f), 0.f,
+                                      Attr().withLabel ("%")
+                                            .withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.f)) + " %"; })
+                                            .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue() / 100.f; })));
+
+    // Solo: hold the delay at LO or at HI (the LFO is ignored) so each time can be tuned to the beat on its own
+    layout.add (std::make_unique<BP> (PID { "sololo", 1 }, "Solo Lo", false));
+    layout.add (std::make_unique<BP> (PID { "solohi", 1 }, "Solo Hi", false));
+
     layout.add (std::make_unique<BP> (PID { "random", 1 }, "Random", false));
     layout.add (std::make_unique<BP> (PID { "bypass", 1 }, "Bypass", false));
     return layout;
@@ -68,6 +78,9 @@ SnapDelayProcessor::SnapDelayProcessor()
     depth  = apvts.getRawParameterValue ("depth");
     rate   = apvts.getRawParameterValue ("rate");
     snap   = apvts.getRawParameterValue ("snap");
+    repeats  = apvts.getRawParameterValue ("repeats");
+    soloLo   = apvts.getRawParameterValue ("sololo");
+    soloHi   = apvts.getRawParameterValue ("solohi");
     panDry   = apvts.getRawParameterValue ("pandry");
     panDelay = apvts.getRawParameterValue ("pandelay");
     random = apvts.getRawParameterValue ("random");
@@ -94,6 +107,8 @@ sd::Params SnapDelayProcessor::readParams() const
     p.depth  = depth->load();
     p.rateHz = rate->load();
     p.snapMs = snap->load();
+    p.repeats  = repeats->load();
+    p.solo     = soloLo->load() > 0.5f ? 1 : (soloHi->load() > 0.5f ? 2 : 0);    // if both are on, LO wins
     p.panDry   = panDry->load();
     p.panDelay = panDelay->load();
     p.random = random->load() > 0.5f;

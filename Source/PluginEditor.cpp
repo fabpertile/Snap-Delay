@@ -17,6 +17,7 @@ juce::Colour lampFor (const String& text)
 {
     if (text.containsIgnoreCase ("BYPASS")) return juce::Colour (0xffff4a30);   // red
     if (text.containsIgnoreCase ("RANDOM")) return juce::Colour (0xff55e060);   // green
+    if (text.containsIgnoreCase ("SOLO"))   return juce::Colour (0xffffe27a);   // pale yellow
     return juce::Colour (0xffffa83a);                                           // amber
 }
 }
@@ -106,7 +107,22 @@ void SnapDelayContent::resetParam (const String& id)
 
 void SnapDelayContent::resetAll()
 {
-    for (auto* id : { "lo", "hi", "depth", "rate", "snap", "pandry", "pandelay", "random" }) resetParam (id);
+    for (auto* id : { "lo", "hi", "depth", "repeats", "rate", "snap", "pandry", "pandelay", "random", "sololo", "solohi" }) resetParam (id);
+}
+
+void SnapDelayContent::setSolo (int which)
+{
+    const bool wasLo = soloLoRaw->load() > 0.5f, wasHi = soloHiRaw->load() > 0.5f;
+    const bool newLo = which == 1 && ! wasLo, newHi = which == 2 && ! wasHi;     // pressing the lit one again turns solo off
+    for (auto [id, on] : { std::pair<const char*, bool> { "sololo", newLo }, std::pair<const char*, bool> { "solohi", newHi } })
+        if (auto* p = proc.apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (on ? 1.f : 0.f);
+            p->endChangeGesture();
+        }
+    soloLoBtn.setToggleState (newLo, juce::dontSendNotification);
+    soloHiBtn.setToggleState (newHi, juce::dontSendNotification);
 }
 
 void SnapDelayContent::setRandom (bool on)
@@ -144,6 +160,8 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
     randomRaw = proc.apvts.getRawParameterValue ("random");
     panDryRaw   = proc.apvts.getRawParameterValue ("pandry");
     panDelayRaw = proc.apvts.getRawParameterValue ("pandelay");
+    soloLoRaw   = proc.apvts.getRawParameterValue ("sololo");
+    soloHiRaw   = proc.apvts.getRawParameterValue ("solohi");
 
     auto ms  = [] (double v) { return String (v, 1) + " ms"; };
     auto num = [] (const String& t) { return t.getDoubleValue(); };
@@ -169,6 +187,17 @@ SnapDelayContent::SnapDelayContent (SnapDelayProcessor& p) : proc (p), scope (p.
     setupDial (rate, aRate, "rate", 1.0,
                [] (double v) { return String (v, 2) + " Hz"; }, num);
     setupDial (snap, aSnap, "snap", 5.0, ms, num);
+    setupDial (repeats, aRepeats, "repeats", 0.0,
+               [] (double v) { return String (juce::roundToInt (v * 100.0)) + " %"; },
+               [] (const String& t) { return t.getDoubleValue() / 100.0; });
+    addAndMakeVisible (resetRepeats); resetRepeats.onClick = [this] { resetParam ("repeats"); };
+
+    // solo plates under LO and HI: hold the delay at that time, to tune it to the beat
+    addAndMakeVisible (soloLoBtn); soloLoBtn.onClick = [this] { setSolo (1); };
+    addAndMakeVisible (soloHiBtn); soloHiBtn.onClick = [this] { setSolo (2); };
+    soloLoBtn.setToggleState (soloLoRaw->load() > 0.5f, juce::dontSendNotification);
+    soloHiBtn.setToggleState (soloHiRaw->load() > 0.5f, juce::dontSendNotification);
+
     setupDial (panDry, aPanDry, "pandry", 0.0, panTo, panFrom);
     setupDial (panDelay, aPanDelay, "pandelay", 0.0, panTo, panFrom);
 
@@ -280,6 +309,8 @@ void SnapDelayContent::resized()
         hi.setBounds (x + kDialW + kDialGap, dialY, kDialW, kDialH);
         resetLo.setBounds (x + (kDialW - 76) / 2, resetY, 76, 28);
         resetHi.setBounds (x + kDialW + kDialGap + (kDialW - 76) / 2, resetY, 76, 28);
+        soloLoBtn.setBounds (x, plateY, kDialW, 40);
+        soloHiBtn.setBounds (x + kDialW + kDialGap, plateY, kDialW, 40);
         cap ("DELAY TIME NOW, WHITE MARKS = LO AND HI", x, displayCapY, kInner, 14, J::left, 9.5f);
         delayBar.setBounds (x, displayY, kInner, 96);
     }
@@ -301,23 +332,25 @@ void SnapDelayContent::resized()
         scope.setBounds (x, displayY, kInner, 96);
     }
 
-    // ---- bay 3: mix
+    // ---- bay 4: mix (next to the meters)
     {
-        const int x = kBayLeft + 2 * kBayPitch + kPad;
+        const int x = kBayLeft + 3 * kBayPitch + kPad;
         cap ("MIX", x, kBayTop + 10, 200, 20, J::left, 15.f);
-        cap ("DELAYED SIGNAL ADDED TO THE CLEAN SIGNAL", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
-        const int dx = x + (kInner - kDialW) / 2;
-        cap ("DEPTH", dx, dialY - 16, kDialW, 14, J::centred, 10.5f);
-        depth.setBounds (dx, dialY, kDialW, kDialH);
-        resetDepth.setBounds (dx + (kDialW - 76) / 2, resetY, 76, 28);
+        cap ("HOW MUCH DELAY, AND HOW LONG IT RINGS", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
+        cap ("DEPTH", x, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        cap ("REPEATS", x + kDialW + kDialGap, dialY - 16, kDialW, 14, J::centred, 10.5f);
+        depth.setBounds (x, dialY, kDialW, kDialH);
+        repeats.setBounds (x + kDialW + kDialGap, dialY, kDialW, kDialH);
+        resetDepth.setBounds (x + (kDialW - 76) / 2, resetY, 76, 28);
+        resetRepeats.setBounds (x + kDialW + kDialGap + (kDialW - 76) / 2, resetY, 76, 28);
         const int bx = x + (kInner - 204) / 2;
         bypass.setBounds (bx, kBayTop + 330, 204, 46);
         masterReset.setBounds (bx, kBayTop + 386, 204, 40);
     }
 
-    // ---- bay 4: pan
+    // ---- bay 3: pan
     {
-        const int x = kBayLeft + 3 * kBayPitch + kPad;
+        const int x = kBayLeft + 2 * kBayPitch + kPad;
         cap ("STEREO PAN", x, kBayTop + 10, 200, 20, J::left, 15.f);
         cap ("PLACES THE CLEAN AND THE DELAYED SIGNAL L - R", x, kBayTop + 30, kInner, 14, J::left, 9.f, true);
         cap ("DRY", x, dialY - 16, kDialW, 14, J::centred, 10.5f);
@@ -369,7 +402,13 @@ void SnapDelayContent::timerCallback()
         modeRnd.setToggleState (rnd, juce::dontSendNotification);
     }
     delayBar.setValues (e.delayNowMs.load(), loMs, hiMs);
-    scope.setValues (loMs, hiMs, rateRaw->load(), rnd);
+    const bool sLo = soloLoRaw->load() > 0.5f, sHi = soloHiRaw->load() > 0.5f && ! sLo;    // the engine gives LO priority
+    if (soloLoBtn.getToggleState() != sLo || soloHiBtn.getToggleState() != sHi)           // the host changed solo
+    {
+        soloLoBtn.setToggleState (sLo, juce::dontSendNotification);
+        soloHiBtn.setToggleState (sHi, juce::dontSendNotification);
+    }
+    scope.setValues (loMs, hiMs, rateRaw->load(), rnd, sLo ? 1 : (sHi ? 2 : 0));
     panField.setValues (panDryRaw->load(), panDelayRaw->load(), e.outChannels.load() >= 2);
 
     for (int c = 0; c < 2; ++c)

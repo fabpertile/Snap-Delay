@@ -11,7 +11,15 @@ time **snaps** between two values you set, driven by an LFO.
     the span between the two.)
   * **Snap Time** knob: 0 - 50 ms. Each snap is a crossfade between the old and the new delay time of this length, so it jumps with
     no click and no pitch bend. 0 ms is a hard cut (you will hear a click on most material); the default is 5 ms.
+* **SOLO** plate under each of LO and HI: holds the delay at that one time and stops the snapping (the LFO is ignored), so you can tune
+  LO and HI to the beat one at a time. Only one solo can be on; press the lit one again to turn it off. The history plot says
+  "SOLO LO / HI: HELD AT ..." while it is on. Switching solo on or off crossfades like a normal snap, so it never clicks.
+  Solo is a plugin parameter, so it is saved with the project: if the snapping seems to have stopped, check the SOLO plates.
 * **Depth** knob: how much of the delayed signal is added to the clean signal, 0 - 100 %.
+* **Repeats** knob: how much of the delayed signal is fed back into the delay, 0 - 90 %. 0 % is a single echo; at 50 % each repeat is
+  half the level of the one before it (-6 dB), at 90 % it rings on for a long time. It is limited to 90 % so it always dies away.
+  The repeats pass through the snapping delay, so each repeat can land on a different time. Repeats are not scaled by Depth, only
+  heard through it (Depth 0 % = no delay in the output at all, but the delay line is still running).
 * **Dry pan** and **Delay pan** knobs (L - C - R): place the clean signal and the delayed signal independently, e.g. clean on the left and
   the snapping echoes on the right. A small stereo-field display shows both. Details:
   * Needs a stereo output. With a mono output the pan knobs do nothing and the display says so.
@@ -22,6 +30,9 @@ time **snaps** between two values you set, driven by an LFO.
 
 Two displays show what is happening: a bar with the delay time right now (white markers = LO and HI), and a plot of the last three
 seconds of delay time, drawn from the snaps the engine really made, so in RANDOM mode you see exactly the values you hear.
+
+Panel order, left to right: Delay Range (LO, HI, SOLO), Snap LFO (Rate, Snap Time, mode), Stereo Pan (Dry, Delay), Mix (Depth, Repeats,
+Bypass, Master Reset), then the input / output meters.
 
 ## Notes
 * Any mix of mono or stereo in and mono or stereo out:

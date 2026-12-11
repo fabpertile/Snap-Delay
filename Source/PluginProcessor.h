@@ -41,6 +41,9 @@ private:
     std::atomic<float>* depth;
     std::atomic<float>* rate;
     std::atomic<float>* snap;
+    std::atomic<float>* repeats;
+    std::atomic<float>* soloLo;
+    std::atomic<float>* soloHi;
     std::atomic<float>* panDry;
     std::atomic<float>* panDelay;
     std::atomic<float>* random;

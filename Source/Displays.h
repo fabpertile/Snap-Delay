@@ -105,9 +105,9 @@ class SnapScope : public juce::Component
 public:
     explicit SnapScope (sd::Engine& e) : engine (e) {}
 
-    void setValues (float loMs, float hiMs, float rateHz, bool isRandom)
+    void setValues (float loMs, float hiMs, float rateHz, bool isRandom, int soloMode)
     {
-        lo = loMs; hi = hiMs; rate = rateHz; random = isRandom;
+        lo = loMs; hi = hiMs; rate = rateHz; random = isRandom; solo = soloMode;
         repaint();
     }
 
@@ -198,7 +198,11 @@ public:
 
         g.setFont (boldFont (9.5f));
         g.setColour (cream());
-        g.drawText (juce::String (random ? "RANDOM" : "ALTERNATE") + "   " + juce::String (rate * 2.f, 2) + " SNAPS / S",
+        const juce::String label = solo == 1 ? "SOLO LO: HELD AT " + juce::String (lo, 1) + " MS"
+                                 : solo == 2 ? "SOLO HI: HELD AT " + juce::String (hi, 1) + " MS"
+                                             : juce::String (random ? "RANDOM" : "ALTERNATE") + "   " + juce::String (rate * 2.f, 2) + " SNAPS / S";
+        g.setColour (solo != 0 ? Colour (0xffffe27a) : cream());
+        g.drawText (label,
                     juce::Rectangle<float> (plot.getX(), win.getY() + 1.f, plot.getWidth() - 10.f, 12.f), juce::Justification::centredRight, false);
         g.restoreState();
     }
@@ -207,6 +211,7 @@ private:
     sd::Engine& engine;
     float lo = 50.f, hi = 150.f, rate = 1.f;
     bool random = false;
+    int solo = 0;
 };
 
 // ---------------------------------------------------------------------------------------------

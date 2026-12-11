@@ -42,6 +42,7 @@ private:
     void resetParam (const juce::String& id);
     void resetAll();
     void setRandom (bool);
+    void setSolo (int which);      // 1 = LO, 2 = HI; pressing the lit one again turns solo off
     void setupDial (juce::Slider&, std::unique_ptr<SliderAtt>&, const juce::String& id, double defaultValue,
                     std::function<juce::String (double)> toText, std::function<double (const juce::String&)> fromText);
 
@@ -52,11 +53,14 @@ private:
     std::atomic<float>* randomRaw = nullptr;
     std::atomic<float>* panDryRaw = nullptr;
     std::atomic<float>* panDelayRaw = nullptr;
+    std::atomic<float>* soloLoRaw = nullptr;
+    std::atomic<float>* soloHiRaw = nullptr;
 
-    juce::Slider lo, hi, depth, rate, snap, panDry, panDelay;
-    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetDepth { "RESET" }, resetRate { "RESET" }, resetSnap { "RESET" },
-                     resetPanDry { "RESET" }, resetPanDelay { "RESET" };
-    std::unique_ptr<SliderAtt> aLo, aHi, aDepth, aRate, aSnap, aPanDry, aPanDelay;
+    juce::Slider lo, hi, depth, repeats, rate, snap, panDry, panDelay;
+    juce::TextButton resetLo { "RESET" }, resetHi { "RESET" }, resetDepth { "RESET" }, resetRepeats { "RESET" }, resetRate { "RESET" },
+                     resetSnap { "RESET" }, resetPanDry { "RESET" }, resetPanDelay { "RESET" };
+    juce::TextButton soloLoBtn { "SOLO" }, soloHiBtn { "SOLO" };
+    std::unique_ptr<SliderAtt> aLo, aHi, aDepth, aRepeats, aRate, aSnap, aPanDry, aPanDelay;
     sdui::PanField panField;
     juce::TextButton modeAlt { "ALTERNATE" }, modeRnd { "RANDOM" };
     sdui::DelayBar delayBar;

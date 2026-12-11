@@ -39,6 +39,12 @@ static int peakIn (const std::vector<float>& v, size_t from, size_t to)
     return (int) best;
 }
 
+// largest absolute value in [from, to)
+static float mx2 (const std::vector<float>& v, size_t from, size_t to)
+{
+    float m = 0.f; for (size_t i = from; i < to; ++i) m = std::max (m, std::abs (v[i])); return m;
+}
+
 int main()
 {
     const double fs = 48000.0;
@@ -438,6 +444,99 @@ int main()
             }
             CHECK (maxStep < 0.05f, "pan swing L -> R: largest sample step %.4f (smooth)", maxStep);
         }
+    }
+
+    // 17. repeats: each repeat is the previous one times the repeats amount
+    {
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f; p.repeats = 0.5f;
+        std::vector<float> L (N, 0.f), R (N, 0.f); L[0] = R[0] = 1.f;
+        run (e, L, R, p);
+        bool ok = true; float lv[5];
+        for (int k = 1; k <= 5; ++k) { lv[k - 1] = L[(size_t) (2400 * k)]; ok = ok && std::abs (lv[k - 1] - std::pow (0.5f, (float) (k - 1))) < 1e-3f; }
+        CHECK (ok, "repeats 50%%: echoes %.3f %.3f %.3f %.3f %.3f (want 1, .5, .25, .125, .0625)", lv[0], lv[1], lv[2], lv[3], lv[4]);
+        double between = 0; for (int i = 10; i < 2300; ++i) between = std::max (between, (double) std::abs (L[i]));
+        CHECK (between < 1e-6, "repeats: silence between the echoes (%g)", between);
+    }
+
+    // 17b. repeats off: exactly one echo, as before
+    {
+        sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 50.f; p.hiMs = 50.f; p.depth = 1.f; p.repeats = 0.f;
+        std::vector<float> L (N, 0.f), R (N, 0.f); L[0] = R[0] = 1.f;
+        run (e, L, R, p);
+        CHECK (std::abs (L[2400] - 1.f) < 1e-4f && mx2 (L, 2401, N) < 1e-6f, "repeats 0%%: a single echo");
+    }
+
+    // 17c. repeats at the maximum are limited, decay, and stay finite even at 0 ms delay and with the delay snapping
+    {
+        bool ok = true; float peak = 0.f;
+        for (float lo : { 0.f, 0.02f, 1.f, 50.f })
+        {
+            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = lo; p.hiMs = 120.f; p.depth = 1.f; p.repeats = 5.f; p.rateHz = 9.f; p.snapMs = 3.f;
+            std::mt19937 rng (9); std::normal_distribution<float> nd (0.f, 0.1f);
+            std::vector<float> M (4096);
+            for (int b = 0; b < 300; ++b)
+            {
+                for (auto& v : M) v = b < 20 ? nd (rng) : 0.f;       // noise for a moment, then silence: the tail must decay
+                float* ch[1] = { M.data() };
+                e.process (ch, 1, 4096, p);
+                for (float v : M) { ok = ok && std::isfinite (v); if (b < 20) peak = std::max (peak, std::abs (v)); }
+            }
+            float tail = 0.f; for (float v : M) tail = std::max (tail, std::abs (v));
+            ok = ok && tail < 0.01f;
+        }
+        CHECK (ok && peak < 5.f, "repeats at the limit: finite, bounded (peak %.2f) and the tail dies away", peak);
+    }
+
+    // 18. solo: LO / HI is held, the LFO is ignored, no snaps happen
+    {
+        sd::Params p; p.loMs = 10.f; p.hiMs = 50.f; p.depth = 1.f; p.rateHz = 1.f;
+        for (int which = 1; which <= 2; ++which)
+        {
+            sd::Engine e; e.prepare (fs); p.solo = which;
+            std::vector<float> L (N, 0.f), R (N, 0.f);
+            L[4800] = R[4800] = 1.f;       // 0.1 s: normally LO
+            L[33600] = R[33600] = 1.f;     // 0.7 s: normally HI
+            run (e, L, R, p);
+            const int want = which == 1 ? 480 : 2400;
+            const int e1 = peakIn (L, 4801, 10000), e2 = peakIn (L, 33601, 40000);
+            CHECK (e1 == 4800 + want && e2 == 33600 + want && e.evCount.load() == 0,
+                   "solo %s: both echoes %d samples late (want %d), %d snaps", which == 1 ? "LO" : "HI", e1 - 4800, want, (int) e.evCount.load());
+        }
+        // random mode ignores the random pick while soloed
+        sd::Engine e; e.prepare (fs); p.solo = 1; p.random = true;
+        std::vector<float> L (N, 0.f), R (N, 0.f); run (e, L, R, p);
+        CHECK (e.delayNowMs.load() == 10.f && e.evCount.load() == 0, "solo LO in random mode: held at %.1f ms", e.delayNowMs.load());
+    }
+
+    // 19. switching solo on and off, and switching the mode, never clicks (the snap crossfade covers it)
+    {
+        auto worstStep = [&] (int what)      // what: 0 solo on/off, 1 mode alternate <-> random
+        {
+            sd::Engine e; e.prepare (fs); sd::Params p; p.loMs = 10.f; p.hiMs = 202.5f; p.depth = 1.f; p.rateHz = 0.1f; p.snapMs = 5.f;
+            std::vector<float> L (N * 2), R (N * 2), x;
+            for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = 0.5f * (float) std::sin (2 * PI * 200.0 * (double) i / fs);
+            x = L;
+            float m = 0.f, prev = 0.f;
+            for (size_t i = 0; i < L.size(); i += 256)
+            {
+                const size_t seg = i / 256;
+                if (what == 0) p.solo = (seg / 40) % 3 == 1 ? 2 : ((seg / 40) % 3 == 2 ? 1 : 0);
+                else           p.random = (seg / 40) % 2 == 1;
+                const int n = (int) std::min<size_t> (256, L.size() - i);
+                float* ch[2] = { L.data() + i, R.data() + i };
+                e.process (ch, 2, n, p);
+                for (int k = 0; k < n; ++k)
+                {
+                    const float y = ch[0][k] - x[i + (size_t) k];
+                    if (i > 12000) m = std::max (m, std::abs (y - prev));
+                    prev = y;
+                }
+            }
+            return m;
+        };
+        const float s = worstStep (0), md = worstStep (1);
+        CHECK (s < 0.05f, "solo on / off: largest step of the delayed signal %.4f (smooth)", s);
+        CHECK (md < 0.05f, "mode switch alternate / random: largest step %.4f (smooth)", md);
     }
 
     std::printf (fails == 0 ? "\nall tests passed\n" : "\n%d test(s) FAILED\n", fails);
